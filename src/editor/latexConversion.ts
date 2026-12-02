@@ -267,14 +267,10 @@ export async function handleLatexPaste(plugin: ObsidianTypstMate, evt: Clipboard
     evt.preventDefault();
     try {
       const stripped = stripMathDelimiters(text);
-      const converted = await plugin.typst.latexeq_to_typm(stripped);
+      const converted = (await plugin.typst.latexeq_to_typm(stripped)).trim();
       const isDisplay = text.includes('\n') || /\\begin\{/.test(text) || /^\\\[/.test(text.trim());
       const isMultiline = text.includes('\n') || /\\begin\{/.test(text);
-      const result = isDisplay
-        ? isMultiline
-          ? `$$\n${converted.trim()}\n$$`
-          : `$$ ${converted} $$`
-        : `$ ${converted} $`;
+      const result = isDisplay ? (isMultiline ? `$$\n${converted}\n$$` : `$$${converted}$$`) : `$${converted}$`;
       editor.replaceSelection(result);
     } catch (err) {
       console.error('[typst-mate] paste conversion error:', err);

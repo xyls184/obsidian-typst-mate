@@ -233,7 +233,9 @@ describe('latexConverter', () => {
       expect(isLikelyLatexMath('overshell(x) + undershell(y)')).toBe(false);
       expect(isLikelyLatexMath('dot.double(x)')).toBe(false);
       expect(isLikelyLatexMath('mark(x, color: red)')).toBe(false);
+      expect(isLikelyLatexMath('mark(x, label: "a)")')).toBe(false);
       expect(isLikelyLatexMath('annot(pos: top)[label]')).toBe(false);
+      expect(isLikelyLatexMath('A bowtie B')).toBe(false);
     });
   });
 
@@ -371,6 +373,59 @@ describe('latexConverter', () => {
         const converted = convert(latex);
         const withoutQuotedStrings = converted.replace(/"(?:\\.|[^"\\])*"/g, '');
         expect(withoutQuotedStrings).not.toMatch(/(?<!\\)%/);
+        const svgResult = typst.svg(`$ ${converted} $`, '/', 'inline', 'test');
+        expect(svgResult.diags ?? []).toEqual([]);
+      }
+
+      const heapNote = [
+        '**根结点在 0 号位置时的下标计算**（设堆中共有 $n$ 个元素，当前结点下标为 $i$，且 $0 \\le i \\lt n$）：',
+        '- **双亲结点**：$\\lfloor (i - 1) / 2 \\rfloor$（当 $i \\gt 0$ 时存在；$i = 0$ 为根结点，无双亲）。',
+        '- **左孩子结点**：$2i + 1$（当 $2i + 1 \\lt n$ 时存在）。',
+        '- **右孩子结点**：$2i + 2$（当 $2i + 2 \\lt n$ 时存在）。',
+      ].join('\n');
+
+      const firstPass = await convertLatexInMarkdown(heapNote, async (latex) => convert(latex));
+      expect(firstPass.count).toBe(5);
+      expect(firstPass.text).toBe(
+        [
+          '**根结点在 0 号位置时的下标计算**（设堆中共有 $n$ 个元素，当前结点下标为 $i$，且 $0 <= i < n$）：',
+          '- **双亲结点**：$floor.l (i - 1) slash 2 floor.r$（当 $i > 0$ 时存在；$i = 0$ 为根结点，无双亲）。',
+          '- **左孩子结点**：$2i + 1$（当 $2 i + 1 < n$ 时存在）。',
+          '- **右孩子结点**：$2i + 2$（当 $2 i + 2 < n$ 时存在）。',
+        ].join('\n'),
+      );
+
+      const secondPass = await convertLatexInMarkdown(firstPass.text, async (latex) => convert(latex));
+      expect(secondPass.count).toBe(0);
+      expect(secondPass.text).toBe(firstPass.text);
+
+      const extraSamples = [
+        String.raw`0 \le i \lt n`,
+        String.raw`i \gt 0`,
+        String.raw`\left\lt x, y \right\gt`,
+        String.raw`a \infty 0`,
+        String.raw`a \cdots 0`,
+        String.raw`a \bowtie 0`,
+        String.raw`A \cap B`,
+        String.raw`A \sqcap B`,
+        String.raw`\bigcap_{i=1}^n A_i`,
+        String.raw`\hbar`,
+        String.raw`A \vDash B`,
+        String.raw`a \nleq 0`,
+        String.raw`a \ngeq 0`,
+        String.raw`a \nleqslant 0`,
+        String.raw`a \ngeqslant 0`,
+        String.raw`A \nsubseteq 0`,
+        String.raw`A \nsupseteq 0`,
+        String.raw`A \subsetneq 0`,
+        String.raw`A \supsetneq 0`,
+        String.raw`A \owns 0`,
+        String.raw`P \impliedby 0`,
+        String.raw`a \dotsi 0`,
+      ];
+      for (const latex of extraSamples) {
+        const converted = convert(latex);
+        expect(isLikelyLatexMath(converted)).toBe(false);
         const svgResult = typst.svg(`$ ${converted} $`, '/', 'inline', 'test');
         expect(svgResult.diags ?? []).toEqual([]);
       }

@@ -3,12 +3,13 @@
  */
 
 import SYMBOLS_BY_NAME from '../data/symbols.json';
+import { findClosingDelimiter, scanTypstOpaqueSpans, type TypstOpaqueScan } from './typstScanner';
 
 /** Typst math identifiers which must never be split into LaTeX italic letters. */
 const TYPST_MATH_NAMES = new Set<string>([
   // Functions and keywords that are not symbols but are valid in Typst math.
   ...`abs accent and arccos arccot arccsc arcosh arcsec arcsin arctan arg arsinh artanh attach bb
-    binom block bold boxed cal cancel cases class comma context convolve det Dif dif dim display dot
+    binom block bold boldsymbol bowtie boxed cal cancel cases class comma context convolve det Dif dif dim display dot
     else eq equation exp floor frac frak gcd gt hat hom if in inline integral italic ker lcm
     let lg limits ln lr lt macron mat max med mid min minus mod mono norm not notin op or overbrace
     overbracket overleftarrow overleftrightarrow overline overparen overrightarrow overshell place
@@ -24,127 +25,6 @@ const TYPST_MATH_NAMES = new Set<string>([
   }),
 ]);
 
-interface TypstOpaqueScan {
-  stripped: string;
-  hasString: boolean;
-  hasComment: boolean;
-  hasRaw: boolean;
-}
-
-/** Counts consecutive backslashes immediately before `index`. */
-function countBackslashesBefore(text: string, index: number): number {
-  let count = 0;
-  for (let i = index - 1; i >= 0 && text[i] === '\\'; i--) count++;
-  return count;
-}
-
-/**
- * Replaces Typst opaque spans (closed `"..."` strings, block comments,
- * `// ...` line comments, and closed inline raw spans) with spaces so their
- * contents never trigger LaTeX or word-splitting heuristics.
- */
-function scanTypstOpaqueSpans(code: string): TypstOpaqueScan {
-  let stripped = '';
-  let hasString = false;
-  let hasComment = false;
-  let hasRaw = false;
-
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i]!;
-
-    // Closed double-quoted string `"..."` (skipping escaped quotes/backslashes).
-    if (ch === '"' && countBackslashesBefore(code, i) % 2 === 0) {
-      let end = -1;
-      for (let j = i + 1; j < code.length; j++) {
-        if (code[j] === '\\') {
-          j++;
-          continue;
-        }
-        if (code[j] === '"') {
-          end = j;
-          break;
-        }
-      }
-      if (end !== -1) {
-        stripped += ' '.repeat(end - i + 1);
-        hasString = true;
-        i = end;
-        continue;
-      }
-    }
-
-    // Nested Typst block comment `/* ... */`.
-    if (ch === '/' && code[i + 1] === '*') {
-      let depth = 1;
-      let j = i + 2;
-      while (j < code.length && depth > 0) {
-        if (code[j] === '/' && code[j + 1] === '*') {
-          depth++;
-          j += 2;
-        } else if (code[j] === '*' && code[j + 1] === '/') {
-          depth--;
-          j += 2;
-        } else {
-          j++;
-        }
-      }
-      if (depth === 0) {
-        stripped += ' '.repeat(j - i);
-        hasComment = true;
-        i = j - 1;
-        continue;
-      }
-    }
-
-    // Typst line comment `// ...`.
-    if (ch === '/' && code[i + 1] === '/') {
-      const nl = code.indexOf('\n', i + 2);
-      const end = nl === -1 ? code.length : nl;
-      stripped += ' '.repeat(end - i);
-      hasComment = true;
-      i = end - 1;
-      continue;
-    }
-
-    // Closed inline raw span `` `...` ``.
-    if (ch === '`') {
-      let ticks = 1;
-      while (code[i + ticks] === '`') ticks++;
-      if (ticks === 2) {
-        stripped += '  ';
-        hasRaw = true;
-        i += 1;
-        continue;
-      }
-      const closing = '`'.repeat(ticks);
-      const end = code.indexOf(closing, i + ticks);
-      if (end !== -1) {
-        let closeEnd = end + ticks;
-        while (code[closeEnd] === '`') closeEnd++;
-        stripped += ' '.repeat(closeEnd - i);
-        hasRaw = true;
-        i = closeEnd - 1;
-        continue;
-      }
-    }
-
-    // Typst Unicode escape `\u{...}` (never a LaTeX macro or math word).
-    if (ch === '\\' && code[i + 1] === 'u' && code[i + 2] === '{' && countBackslashesBefore(code, i) % 2 === 0) {
-      let j = i + 3;
-      while (j < code.length && /[0-9a-fA-F]/.test(code[j]!)) j++;
-      if (j > i + 3 && code[j] === '}') {
-        stripped += ' '.repeat(j - i + 1);
-        i = j;
-        continue;
-      }
-    }
-
-    stripped += ch;
-  }
-
-  return { stripped, hasString, hasComment, hasRaw };
-}
-
 const TYPST_CONSTRUCT_CALL_RE =
   /\b(?:cases|mat|vec|frac|binom|boxed|upright|bold|italic|cal|bb|frak|sans|mono|serif|lr|op|cancel|attach|scripts|limits|stretch|overbrace|underbrace|overbracket|underbracket|overparen|underparen|overshell|undershell|overline|underline)\s*\(/;
 
@@ -154,25 +34,7 @@ const TYPST_CONSTRUCT_CALL_RE =
  */
 function isTypstCustomCall(code: string, openParenIdx: number): boolean {
   if (code[openParenIdx] !== '(') return false;
-  let depth = 0;
-  let closeParen = -1;
-
-  for (let i = openParenIdx; i < code.length; i++) {
-    const ch = code[i];
-    if (ch === '\\') {
-      i++;
-      continue;
-    }
-    if (ch === '(') depth++;
-    else if (ch === ')') {
-      depth--;
-      if (depth === 0) {
-        closeParen = i;
-        break;
-      }
-    }
-  }
-
+  const closeParen = findClosingDelimiter(code, openParenIdx, '(', ')');
   if (closeParen === -1) return false;
   if (code[closeParen + 1] === '[') return true;
   const args = code.slice(openParenIdx + 1, closeParen);

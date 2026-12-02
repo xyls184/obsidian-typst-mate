@@ -102,6 +102,38 @@ describe('normalizeTypstMath', () => {
     );
     expect(normalizeTypstMath('#box(stroke: 0.5pt, inset: 2pt, baseline: 20%)[$ 5 0 % $]')).toBe('boxed(50 \\%)');
   });
+
+  it('inserts spaces after glued non-function symbols before digits, parens, or minus', () => {
+    expect(normalizeTypstMath('a infinity0 + infinity1 0')).toBe('a infinity 0 + infinity 10');
+    expect(normalizeTypstMath('infinity(x) + infinity- 1')).toBe('infinity (x) + infinity - 1');
+    expect(normalizeTypstMath('a dots.h.c0 + dots.h.c(x)')).toBe('a dots.h.c 0 + dots.h.c (x)');
+    expect(normalizeTypstMath('a bowtie0 + bowtie(x)')).toBe('a bowtie 0 + bowtie (x)');
+    expect(normalizeTypstMath('x0 + a1 + sin(x)')).toBe('x0 + a1 + sin(x)');
+  });
+
+  it('rewrites deprecated or incompatible tylax symbols to Typst 0.15 equivalents', () => {
+    expect(normalizeTypstMath('A sect B + A sect.sq B + sect.big_(i=1) A_i')).toBe(
+      'A inter B + A inter.sq B + inter.big_(i=1) A_i',
+    );
+    expect(normalizeTypstMath('planck.reduce / 2 + tack.r.double P')).toBe('planck / 2 + tack.rr P');
+    expect(normalizeTypstMath('a nleq0 + b ngeq(x) + c nleqslant- 1 + d ngeqslant 0')).toBe(
+      'a lt.eq.not 0 + b gt.eq.not (x) + c lt.eq.not - 1 + d gt.eq.not 0',
+    );
+    expect(normalizeTypstMath('A nsubseteq0 B + C nsupseteq 0 + D subsetneq 0 + E supsetneq 0')).toBe(
+      'A subset.eq.not 0 B + C supset.eq.not 0 + D subset.neq 0 + E supset.neq 0',
+    );
+    expect(normalizeTypstMath('a owns0 + b impliedby0 + c dotsi0')).toBe(
+      'a in.rev 0 + b arrow.l.double.long 0 + c dots.c 0',
+    );
+    expect(normalizeTypstMath('section + tack.r.double.not + "sect nleq0" + /* sect */ // nleq0\n#func(sect0)')).toBe(
+      'section + tack.r.double.not + "sect nleq0" + /* sect */ // nleq0\n#func(sect0)',
+    );
+  });
+
+  it('handles nested block comments and quotes inside line comments safely', () => {
+    expect(normalizeTypstMath('/* a /* 1 0 */ 2 0 */ 3 0')).toBe('/* a /* 1 0 */ 2 0 */ 30');
+    expect(normalizeTypstMath('// "\n#text[abc]')).toBe('// "\n"abc"');
+  });
 });
 
 describe('preprocessLatexMath', () => {
@@ -124,5 +156,15 @@ describe('preprocessLatexMath', () => {
 
   it('keeps arguments containing nested braces intact', () => {
     expect(preprocessLatexMath('\\textbf{a{x}b}')).toBe('\\boldsymbol{\\text{a{x}b}}');
+  });
+
+  it('rewrites \\lt and \\gt to < and > without affecting \\ltimes, \\gtrless, \\\\lt, or \\text{...}', () => {
+    expect(preprocessLatexMath('0 \\le i \\lt n')).toBe('0 \\le i < n');
+    expect(preprocessLatexMath('i \\gt 0')).toBe('i > 0');
+    expect(preprocessLatexMath('i\\lt0 + j\\gt1')).toBe('i<0 + j>1');
+    expect(preprocessLatexMath('\\left\\lt x \\right\\gt')).toBe('\\left< x \\right>');
+    expect(preprocessLatexMath('a \\ltimes b + c \\gtrless d + \\\\lt + \\text{a \\lt b}')).toBe(
+      'a \\ltimes b + c \\gtrless d + \\\\lt + \\text{a \\lt b}',
+    );
   });
 });
