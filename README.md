@@ -1,5 +1,11 @@
 # Typst Mate (fork)
 
+> For the English version of this README, please see [English](#english) below.
+
+> **公告**
+>
+> 很抱歉之前没有开启issue，我把此项目当作我本人的自用未公开项目来对待，所以之前并没有时间以及精力来测试过我做的改动，所有的改动都是反复的删改2.4.1这个release改的。看到此说明后请重新下载新的release，我会在之后按照版本号更新。但由于本人的工作时间原因，此插件并不会进行严谨的测试，所以还是这样边修边用的状态，我也在等待原项目作者考试完正常更新。
+
 > **注意**
 >
 > 本项目包含使用 AI 辅助编码（vibe coding）的改动。AI 生成内容可能不准确，请自行审查后再使用。
@@ -42,3 +48,54 @@ bun test
 
 - 首次克隆或改动 `wasm/` 后，需先按 [docs/fork-changes.md](docs/fork-changes.md) 重建 `pkg/` 并复制 `typst.wasm`。
 - 将 `dist/` 下的四个产物复制到 `<vault>/.obsidian/plugins/typst-mate/` 并在 Obsidian 中重载插件即可使用。
+
+---
+
+## English
+
+> **Announcement**
+>
+> Sorry for not having Issues enabled previously. I had been treating this repository as a private project for personal use, so I didn't have the time or energy to properly test my changes—all previous updates were made by repeatedly deleting and re-uploading the `2.4.1` release. After reading this notice, please re-download the latest release; going forward, I will release updates with proper version numbers. However, due to my work schedule, this plugin will still not undergo rigorous testing and remains in a "fix-as-I-use" state. I am also waiting for the upstream author to finish their exams and resume regular updates.
+
+> **Note**
+>
+> This project includes changes made with AI-assisted coding (vibe coding). AI-generated content may be inaccurate—please review before use.
+>
+> **Fresh clone build note**: Please use `git clone --recurse-submodules`. Neither `pkg/` nor `typst.wasm` is committed to the repository. On your first build, rebuild the WASM first, then run `bun install && bun run build`; if you only modify TypeScript, running `bun run build` directly is sufficient. See [docs/fork-changes.md](docs/fork-changes.md) for the full toolchain and build instructions.
+
+This is a personally maintained fork of [azyarashi/obsidian-typst-mate](https://github.com/azyarashi/obsidian-typst-mate) (maintained independently due to differences in behavior and release cadence; no PRs are being submitted upstream for now). Key changes include:
+
+### Key Changes
+
+1. **Built-in Typst upgraded to 0.15.1**
+   - Upgraded `wasm/Cargo.toml` and the `typst` submodule and migrated to the 0.15 API, with automatic forward-slash path normalization on Windows.
+   - Separated `main.js` and the standalone `typst-<version>.wasm` via `scripts/patch-wasm-glue.ts` to avoid worker inline bloat.
+
+2. **CJK Fallback in Math Formulas**
+   - Prefers CJK fonts placed in the plugin's `fonts/` directory, falls back automatically to common system CJK fonts on desktop, and injects fallback font families via `#show math.text` (without affecting stretchy math delimiters like `cases`). On mobile, place font files manually in the plugin's `fonts/` directory.
+
+3. **Inline Math Enhancements**
+   - Supports relaxed single-line `$ ... $` parsing with spaces before the closing `$` (covering both Live Preview and Reading View).
+   - Fixed Typst 0.15 inline baseline alignment and added the **Full-height inline math** setting (wrapping formulas in `#box($ {CODE} $)` to preserve display-style sizing inline).
+
+4. **Render Caching & Refresh Controls**
+   - `TypstManager` includes a 512-entry in-memory LRU SVG cache and concurrent compilation deduplication, with automatic invalidation when the world state changes.
+   - Supports **Live Reload** (refreshes Reading View only), **Refresh all formulas** (manual full recompilation), and optional background pre-rendering on startup.
+
+5. **Simplified Chinese UI (i18n)**
+   - Provides a complete `resources/locales/zh.json` Simplified Chinese locale that automatically matches the Obsidian / system language.
+
+6. **LaTeX-to-Typst Formula Conversion**
+   - **Auto-convert on paste & one-click conversion**: Supports toggleable auto-conversion on paste, plus sidebar button/commands to convert the selection, current formula, or entire note via in-place partial replacement (preserving cursor and scroll positions; supports `\[...\]`, `\(...\)`, environments, and tables).
+   - **Output normalization & idempotency protection**: Upgraded built-in `tylax` to 0.3.7; automatically converts upright text to quoted strings, `\boxed` to `boxed(...)`, merges split multi-digit numbers/decimals, and strips outer `$` / `#math.equation(...)[$ ... $]` wrappers around environments. Accurately skips Typst strings, comments, `\ ` line breaks, and escaped punctuation during detection so already-converted or manually edited Typst formulas are not split again.
+
+### Build & Deploy
+
+```sh
+bun install
+bun run build   # Outputs dist/main.js, dist/styles.css, dist/manifest.json, dist/typst-<version>.wasm
+bun test
+```
+
+- After a fresh clone or changes to `wasm/`, rebuild `pkg/` and copy `typst.wasm` following [docs/fork-changes.md](docs/fork-changes.md).
+- Copy the four output files under `dist/` to `<vault>/.obsidian/plugins/typst-mate/` and reload the plugin in Obsidian.
