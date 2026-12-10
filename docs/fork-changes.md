@@ -132,3 +132,19 @@ reading-view postprocessor render those spans with Typst.
 - `\$` is treated as an escaped dollar; no other heuristics are applied.
 - Limitation: a leading-space-only form like `$ x$` is still left to Obsidian
   in reading view; the reported trailing-space form is covered.
+
+## Release standard
+
+All future releases on this fork follow the official Obsidian plugin release
+standard and must attach the following build artifacts from `dist/` to the
+GitHub Release for the matching tag (`<version>` in `manifest.json`):
+
+- `main.js`
+- `manifest.json`
+- `styles.css`
+- `typst-<version>.wasm` (downloaded automatically by `downloadWasm()` in
+  `src/main.ts` from `releases/tags/<version>` when missing locally)
+
+When GitHub Actions is disabled on the fork, run `bun run build` locally and
+create/upload these four assets to the tag's GitHub Release directly (or via
+the GitHub Releases API).

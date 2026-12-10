@@ -48,6 +48,7 @@ bun test
 
 - 首次克隆或改动 `wasm/` 后，需先按 [docs/fork-changes.md](docs/fork-changes.md) 重建 `pkg/` 并复制 `typst.wasm`。
 - 将 `dist/` 下的四个产物复制到 `<vault>/.obsidian/plugins/typst-mate/` 并在 Obsidian 中重载插件即可使用。
+- **发布标准**：以后每次发布均遵循 Obsidian 官方插件发布标准——在对应版本的 GitHub Release 中必须包含 `main.js`、`manifest.json`、`styles.css`，并同时附带匹配版本号的 `typst-<version>.wasm`（供插件首次加载或更新时自动拉取；若未启用 GitHub Actions，可在本地 `bun run build` 后直接将 `dist/` 中的这 4 个文件上传到对应 Release）。
 
 ---
 
@@ -99,3 +100,4 @@ bun test
 
 - After a fresh clone or changes to `wasm/`, rebuild `pkg/` and copy `typst.wasm` following [docs/fork-changes.md](docs/fork-changes.md).
 - Copy the four output files under `dist/` to `<vault>/.obsidian/plugins/typst-mate/` and reload the plugin in Obsidian.
+- **Release standard**: Future releases follow the official Obsidian plugin release standard—every GitHub Release must include `main.js`, `manifest.json`, and `styles.css`, along with the matching `typst-<version>.wasm` (required for automatic WASM download on first load or upgrade; when GitHub Actions is disabled, run `bun run build` locally and upload these four files from `dist/` directly to the release).
