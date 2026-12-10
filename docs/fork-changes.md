@@ -135,9 +135,10 @@ reading-view postprocessor render those spans with Typst.
 
 ## Release standard
 
-All future releases on this fork follow the official Obsidian plugin release
-standard and must attach the following build artifacts from `dist/` to the
-GitHub Release for the matching tag (`<version>` in `manifest.json`):
+All future releases on this fork follow the official
+[Obsidian Plugin Guidelines](https://docs.obsidian.md/plugins/releasing/guidelines)
+and must attach the following build artifacts from `dist/` to the GitHub
+Release for the matching tag (`<version>` in `manifest.json`):
 
 - `main.js`
 - `manifest.json`
@@ -148,3 +149,34 @@ GitHub Release for the matching tag (`<version>` in `manifest.json`):
 When GitHub Actions is disabled on the fork, run `bun run build` locally and
 create/upload these four assets to the tag's GitHub Release directly (or via
 the GitHub Releases API).
+
+### Pre-release checklist
+
+Before creating and uploading each GitHub Release, verify all items below:
+
+- **Manifest & release artifacts**:
+  - `manifest.json` (`version`, `minAppVersion`, `isDesktopOnly`, concise
+    action-oriented `description` <= 250 chars) and `versions.json` are
+    updated together.
+  - `main.js` is not committed to git; releases use a minified production
+    build (`bun run build`) and include `main.js`, `manifest.json`,
+    `styles.css`, and `typst-<version>.wasm`.
+- **Code quality & safety**:
+  - `bunx biome check` and `bun test` pass with zero errors.
+  - Use `const`/`let` and `async`/`await`; avoid `any`, global `app` (use
+    `this.app`), leftover debug `console.log`, and unsafe `innerHTML` /
+    `outerHTML` / `insertAdjacentHTML` with untrusted content (prefer DOM APIs
+    such as `createEl()`).
+- **Obsidian APIs & lifecycle**:
+  - Register listeners with `this.registerEvent()`, clean up custom views with
+    `detachLeavesOfType()` if needed, normalize vault paths with
+    `normalizePath()`, use `Vault.configDir` instead of hardcoding `.obsidian`,
+    prefer `Vault.process()` for background file edits, use `requestUrl()` for
+    external HTTP requests, and check `instanceof` before narrowing Obsidian
+    types (`TFile`, `TFolder`, etc.).
+- **UI, styling & startup performance**:
+  - Use sentence case in UI labels; avoid redundant top-level or generic
+    settings headings (use Obsidian's `Setting` API headings rather than raw
+    `<h1>`/`<h2>`); do not repeat the plugin name/ID in command names/IDs;
+    avoid unnecessary default hotkeys; scope CSS to plugin-specific classes
+    without inline styles; keep `onload()` lightweight.

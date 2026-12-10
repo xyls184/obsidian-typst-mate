@@ -48,7 +48,7 @@ bun test
 
 - 首次克隆或改动 `wasm/` 后，需先按 [docs/fork-changes.md](docs/fork-changes.md) 重建 `pkg/` 并复制 `typst.wasm`。
 - 将 `dist/` 下的四个产物复制到 `<vault>/.obsidian/plugins/typst-mate/` 并在 Obsidian 中重载插件即可使用。
-- **发布标准**：以后每次发布均遵循 Obsidian 官方插件发布标准——在对应版本的 GitHub Release 中必须包含 `main.js`、`manifest.json`、`styles.css`，并同时附带匹配版本号的 `typst-<version>.wasm`（供插件首次加载或更新时自动拉取；若未启用 GitHub Actions，可在本地 `bun run build` 后直接将 `dist/` 中的这 4 个文件上传到对应 Release）。
+- **发布标准**：以后每次发布均遵循 [Obsidian 官方插件开发准则](https://docs.obsidian.md/plugins/releasing/guidelines) 与发布标准——发布前须先对照 [docs/fork-changes.md](docs/fork-changes.md#release-standard) 完成发布前检查（Manifest 规范、生产压缩构建、禁用不安全 `innerHTML`/全局 `app`/硬编码 `.obsidian`、`registerEvent` 与 `requestUrl` 规范、UI/CSS 隔离与轻量 `onload` 等），检查通过后再将 `dist/` 中的 `main.js`、`manifest.json`、`styles.css` 与对应版本号的 `typst-<version>.wasm` 上传到同 tag 的 GitHub Release（未启用 GitHub Actions 时直接手动或通过 API 上传）。
 
 ---
 
@@ -100,4 +100,4 @@ bun test
 
 - After a fresh clone or changes to `wasm/`, rebuild `pkg/` and copy `typst.wasm` following [docs/fork-changes.md](docs/fork-changes.md).
 - Copy the four output files under `dist/` to `<vault>/.obsidian/plugins/typst-mate/` and reload the plugin in Obsidian.
-- **Release standard**: Future releases follow the official Obsidian plugin release standard—every GitHub Release must include `main.js`, `manifest.json`, and `styles.css`, along with the matching `typst-<version>.wasm` (required for automatic WASM download on first load or upgrade; when GitHub Actions is disabled, run `bun run build` locally and upload these four files from `dist/` directly to the release).
+- **Release standard**: Future releases follow the official [Obsidian Plugin Guidelines](https://docs.obsidian.md/plugins/releasing/guidelines) and release standard—complete the pre-release checklist in [docs/fork-changes.md](docs/fork-changes.md#release-standard) (manifest fields, minified production build, avoiding unsafe `innerHTML`/global `app`/hardcoded `.obsidian`, proper `registerEvent`/`requestUrl` usage, UI/CSS scoping, and lightweight `onload()`) before uploading `main.js`, `manifest.json`, `styles.css`, and matching `typst-<version>.wasm` from `dist/` to the tag's GitHub Release (upload manually or via API when GitHub Actions is disabled).
