@@ -12,7 +12,7 @@ import {
   preserveOuterWhitespace,
   stripMathDelimiters,
 } from '../../src/utils/latexConverter';
-import { normalizeTypstMath, preprocessLatexMath } from '../../src/utils/typstMathNormalize';
+import { convertLatexMath } from '../../src/utils/typstMathNormalize';
 
 describe('latexConverter', () => {
   describe('hasPossibleLatex', () => {
@@ -86,6 +86,8 @@ describe('latexConverter', () => {
       expect(isStandaloneLatex('\\sum_{i=1}^n x_i')).toBe(true);
       expect(isStandaloneLatex('\\[ \\frac{a}{b} \\]')).toBe(true);
       expect(isStandaloneLatex('\\begin{equation} x = 1 \\end{equation}')).toBe(true);
+      expect(isStandaloneLatex('\\displaystyle \\int_0^1 f(x)\\,dx')).toBe(true);
+      expect(isStandaloneLatex('\\dfrac{1}{2}')).toBe(true);
     });
 
     it('returns false for Windows paths', () => {
@@ -236,6 +238,9 @@ describe('latexConverter', () => {
       expect(isLikelyLatexMath('mark(x, label: "a)")')).toBe(false);
       expect(isLikelyLatexMath('annot(pos: top)[label]')).toBe(false);
       expect(isLikelyLatexMath('A bowtie B')).toBe(false);
+      expect(isLikelyLatexMath('display(integral_(0)^(1) f (x)thin dif x)')).toBe(false);
+      expect(isLikelyLatexMath('inline(integral_(0)^(1) f (x)thin dif x)')).toBe(false);
+      expect(isLikelyLatexMath('script(x + y) + sscript(z)')).toBe(false);
     });
   });
 
@@ -332,7 +337,7 @@ describe('latexConverter', () => {
         16,
         0,
       );
-      const convert = (latex: string) => normalizeTypstMath(typst.latexeq_to_typm(preprocessLatexMath(latex)));
+      const convert = (latex: string) => convertLatexMath(latex, (raw) => typst.latexeq_to_typm(raw));
 
       const samples = [
         String.raw`\begin{aligned} L_{\text{Huffman}} &= \sum_{i=1}^{8} p_i \cdot l_i \\ &= (0.19 + 0.32 + 0.21) \times 2 + (0.07 + 0.06 + 0.10) \times 4 + (0.02 + 0.03) \times 5 \\ &= 0.72 \times 2 + 0.23 \times 4 + 0.05 \times 5 \\ &= 1.44 + 0.92 + 0.25 \\ &= 2.61\text{ (bit)} \end{aligned}`,
@@ -422,6 +427,33 @@ describe('latexConverter', () => {
         String.raw`A \owns 0`,
         String.raw`P \impliedby 0`,
         String.raw`a \dotsi 0`,
+        String.raw`\displaystyle \int_0^1 f(x)\,\mathrm{d}x`,
+        String.raw`\textstyle \int_0^1 f(x)\,\mathrm{d}x`,
+        String.raw`\scriptstyle x + y`,
+        String.raw`\scriptscriptstyle x + y`,
+        String.raw`{\displaystyle \int_0^1 f(x)\,dx} + \frac{1}{2}`,
+        String.raw`{\displaystyle a {\textstyle b} c} + d`,
+        String.raw`{\displaystyle a \textstyle b} + c`,
+        String.raw`a + \displaystyle \sum_{i=1}^n \frac{1}{i} + \textstyle \int_0^1 x\,dx`,
+        String.raw`\frac{\displaystyle 1 + \frac{1}{x}}{\displaystyle 2 + \frac{1}{y}}`,
+        String.raw`\begin{cases} \displaystyle \frac{1}{x}, & x > 0 \\ 0, & x \le 0 \end{cases}`,
+        String.raw`\begin{aligned} \displaystyle \int_0^1 f(x)\,dx &= 1 \\ \displaystyle \sum_{i=1}^n i &= n \end{aligned}`,
+        String.raw`\displaystyle \int_0^1 f(x)\,dx, x > 0`,
+        String.raw`{\displaystyle}`,
+        String.raw`I(D) = \displaystyle \iint_D (4 - x^2 - y^2)\,\mathrm{d}x\,\mathrm{d}y`,
+        String.raw`\displaystyle \lim_{n\to\infty}\sum_{k=1}^n f\left(\frac{2k-1}{2n}\right)\frac{1}{n}`,
+        String.raw`\frac{1}{n}\sum_{i=1}^n X_i`,
+        String.raw`\frac{A}{\sigma}e^{x}`,
+        String.raw`\frac{x}{z}P`,
+        String.raw`\frac{2}{n}Z_\alpha`,
+        String.raw`\frac{1}{x}(y)`,
+        String.raw`\frac{1}{n}\left(\sum_{i=1}^n X_i\right)`,
+        String.raw`\frac{1}{x}0`,
+        String.raw`\frac{1}{n}\,x`,
+        String.raw`\frac{a}{b}\frac{c}{d}`,
+        String.raw`\tfrac{1}{n}\sum_{i=1}^n X_i`,
+        String.raw`\frac1n\sum_{i=1}^n X_i`,
+        String.raw`{\frac{1}{n}}\sum_{i=1}^n X_i`,
       ];
       for (const latex of extraSamples) {
         const converted = convert(latex);
@@ -429,6 +461,24 @@ describe('latexConverter', () => {
         const svgResult = typst.svg(`$ ${converted} $`, '/', 'inline', 'test');
         expect(svgResult.diags ?? []).toEqual([]);
       }
+
+      // Verify true display-style rendering height vs inline and spaced 1/x (y) vs 1/x(y).
+      const header = '#set page(margin: 0pt, width: auto, height: auto)\n#set text(size: 16pt)\n';
+      const extractHeight = (svg: string) => Number(svg.match(/height="([0-9.]+)pt"/)?.[1] ?? '0');
+      const inlineInt = typst.svg(`${header}$${convert(String.raw`\int_0^1 f(x)\,\mathrm{d}x`)}$`, '/', 'inline', 'i');
+      const displayInt = typst.svg(
+        `${header}$${convert(String.raw`\displaystyle \int_0^1 f(x)\,\mathrm{d}x`)}$`,
+        '/',
+        'inline',
+        'd',
+      );
+      expect(extractHeight(displayInt.svg)).toBeGreaterThan(extractHeight(inlineInt.svg));
+      expect(convert(String.raw`\displaystyle \int_0^1 f(x)\,\mathrm{d}x`)).toMatch(/^display\(/);
+      expect(convert(String.raw`{\displaystyle \int_0^1 f(x)\,dx} + \frac{1}{2}`)).toMatch(
+        /^display\(.*\)\s*\+\s*1\/2$/,
+      );
+      expect(convert(String.raw`\frac{1}{n}\sum_{i=1}^n X_i`)).toBe('1/n sum_(i = 1)^(n) X_(i)');
+      expect(convert(String.raw`\frac{1}{x}(y)`)).toBe('1/x (y)');
     });
   });
 });

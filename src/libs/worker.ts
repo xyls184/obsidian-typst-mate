@@ -7,7 +7,7 @@ import pako from 'pako';
 import untar from 'untar-sync';
 
 import init, { type InitOutput, Typst } from '../../pkg/typst_wasm.js';
-import { normalizeTypstMath, preprocessLatexMath } from '../utils/typstMathNormalize';
+import { convertLatexMath } from '../utils/typstMathNormalize';
 
 let main: Main;
 
@@ -96,7 +96,7 @@ export default class $ {
   }
 
   latexeq_to_typm(code: string): string {
-    return normalizeTypstMath(this.typst.latexeq_to_typm(preprocessLatexMath(code)));
+    return convertLatexMath(code, (raw) => this.typst.latexeq_to_typm(raw));
   }
 
   typm_to_latexeq(code: string): string {

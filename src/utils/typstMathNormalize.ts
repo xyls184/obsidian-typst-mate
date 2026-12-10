@@ -1,29 +1,26 @@
 /**
- * Normalisation for LaTeX → Typst math output.
+ * Normalisation for LaTeX -> Typst math output.
  *
  * `tylax` renders upright text runs as function calls (`upright(A B C)`,
- * `#text[abc]`), emits `#box(...)[$ ... $]` for `\boxed{...}`, splits
- * every italic word into single letters (`out` → `o u t`), and splits
- * multi-digit numbers and decimals (`30` → `3 0`, `3.14` → `3 . 1 4`).
- * Inside a Typst math expression a bare multi-letter run is an identifier
- * and fails with "unknown variable", and literal `$ ... $` inside `#box`
- * breaks Obsidian's `$...$` delimiter parser.
+ * `#text[abc]`), emits `#box(...)[$ ... $]` for `\boxed{...}`, emits bare
+ * `display`/`inline` keywords or `scriptstyle(...)`/`scriptscriptstyle(...)`
+ * calls for style switches, splits every italic word into single letters
+ * (`out` -> `o u t`), and splits multi-digit numbers and decimals (`30` ->
+ * `3 0`, `3.14` -> `3 . 1 4`).
  *
- * This module rewrites the converter output to match Obsidian / Typst conventions:
- *
- *   #box(...)[$ ... $]        → boxed(...)
- *   upright(A B C)            → "ABC"
- *   upright(bold(T r))        → bold("Tr")
- *   #text[abc def]            → "abc def"
- *   bold(#text[abc])          → bold("abc")
- *   3 0 / 3 . 1 4             → 30 / 3.14
- *   deprecated/glued symbols  → Typst 0.15 symbols & spaced operands
- *
- * Only the shapes produced by the converter are touched; anything else is
- * left untouched.
+ * This module rewrites the converter output to valid, idempotent Typst 0.15
+ * math matching Obsidian / Typst conventions.
  */
 
-import { countPrecedingBackslashes, findClosingDelimiter, matchTypstOpaqueSpan } from './typstScanner';
+import { annotateLatexStyleScopes, preprocessLatexMath } from './latexPreprocess';
+import { countPrecedingBackslashes, findClosingDelimiter, matchTypstProtectedEnd } from './typstScanner';
+
+export { preprocessLatexMath } from './latexPreprocess';
+
+export interface NormalizeTypstMathOptions {
+  /** Internal marker used to restore `{...}` brace boundaries for `\displaystyle`/`\textstyle`. */
+  styleEndMarker?: string;
+}
 
 /**
  * Matches text the converter split into single characters (`A B C`, `T r`).
@@ -52,34 +49,38 @@ const TYPST_SYMBOL_REWRITES: Readonly<Record<string, string>> = {
 /** Non-function Typst symbols that `tylax` can glue directly to operands. */
 const NON_FUNCTION_GLUED_SYMBOLS = new Set(['infinity', 'dots.h.c', 'bowtie']);
 
-/** Matches a Typst `#ident(...)` code call starting at `hashIndex`, returning its closing `)` index or `-1`. */
-function matchHashCallEnd(input: string, hashIndex: number): number {
-  if (input[hashIndex] !== '#') return -1;
-  const tail = input.slice(hashIndex + 1);
-  const identMatch = tail.match(/^[A-Za-z_][A-Za-z0-9_.-]*/);
-  if (!identMatch) return -1;
+const LEGACY_STYLE_CALLS: ReadonlyArray<readonly [from: string, to: string]> = [
+  ['scriptstyle', 'script'],
+  ['scriptscriptstyle', 'sscript'],
+];
 
-  let cursor = hashIndex + 1 + identMatch[0].length;
-  while (input[cursor] === ' ') cursor++;
-  if (input[cursor] !== '(') return -1;
+const OPAQUE_TEXT_OR_COMMENT = {
+  includeRaw: false,
+  includeUnicodeEscape: false,
+  includeEscape: true,
+  includeHashCall: false,
+} as const;
 
-  return findClosingDelimiter(input, cursor, '(', ')');
+const PROTECTED_ALL = {
+  includeRaw: true,
+  includeUnicodeEscape: true,
+  includeEscape: true,
+  includeHashCall: true,
+} as const;
+
+function isWordBoundaryChar(ch: string | undefined): boolean {
+  return ch === undefined || !/[A-Za-z0-9_.]/.test(ch);
 }
 
 /** Returns true if `input` contains any unescaped `$` outside Typst strings and comments. */
 function hasUnescapedDollar(input: string): boolean {
   for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (ch === '\\') {
-      i++;
+    const protectedEnd = matchTypstProtectedEnd(input, i, OPAQUE_TEXT_OR_COMMENT);
+    if (protectedEnd !== -1) {
+      i = protectedEnd - 1;
       continue;
     }
-    const opaque = matchTypstOpaqueSpan(input, i, { includeRaw: false, includeUnicodeEscape: false });
-    if (opaque) {
-      i = opaque.end - 1;
-      continue;
-    }
-    if (ch === '$') return true;
+    if (input[i] === '$') return true;
   }
   return false;
 }
@@ -134,20 +135,13 @@ function replaceCall(input: string, name: string, transform: (inner: string) => 
   let copied = 0;
 
   for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (ch === '\\') {
-      i++;
-      continue;
-    }
-    const opaque = matchTypstOpaqueSpan(input, i, { includeRaw: false, includeUnicodeEscape: false });
-    if (opaque) {
-      i = opaque.end - 1;
+    const protectedEnd = matchTypstProtectedEnd(input, i, OPAQUE_TEXT_OR_COMMENT);
+    if (protectedEnd !== -1) {
+      i = protectedEnd - 1;
       continue;
     }
 
-    if (!input.startsWith(name, i)) continue;
-    const prev = input[i - 1];
-    if (prev !== undefined && /[A-Za-z0-9_.]/.test(prev)) continue;
+    if (!input.startsWith(name, i) || !isWordBoundaryChar(input[i - 1])) continue;
 
     let cursor = i + name.length;
     while (input[cursor] === ' ') cursor++;
@@ -185,7 +179,7 @@ function isPlainRun(content: string): boolean {
   return SPLIT_LETTER_RUN.test(content);
 }
 
-/** `A B C` → `ABC`; spaces only separate the split letters of one word. */
+/** `A B C` -> `ABC`; spaces only separate the split letters of one word. */
 function joinRun(content: string): string {
   return content.replace(/ +/g, '');
 }
@@ -199,21 +193,16 @@ function matchCall(input: string, name: string): string | null {
   return trimmed.slice(name.length + 1, close);
 }
 
-/** `#box(stroke: ..., ...)[$ inner $]` → `boxed(inner)` to avoid inner `$` breaking math delimiters. */
+/** `#box(stroke: ..., ...)[$ inner $]` -> `boxed(inner)` to avoid inner `$` breaking math delimiters. */
 function replaceBoxedMarkup(input: string): string {
   const token = '#box(';
   let out = '';
   let copied = 0;
 
   for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (ch === '\\') {
-      i++;
-      continue;
-    }
-    const opaque = matchTypstOpaqueSpan(input, i, { includeRaw: false, includeUnicodeEscape: false });
-    if (opaque) {
-      i = opaque.end - 1;
+    const protectedEnd = matchTypstProtectedEnd(input, i, OPAQUE_TEXT_OR_COMMENT);
+    if (protectedEnd !== -1) {
+      i = protectedEnd - 1;
       continue;
     }
     if (!input.startsWith(token, i)) continue;
@@ -263,61 +252,40 @@ function normalizeTypstSymbolsAndSpacing(input: string): string {
   let out = '';
 
   for (let i = 0; i < input.length; i++) {
+    const protectedEnd = matchTypstProtectedEnd(input, i, PROTECTED_ALL);
+    if (protectedEnd !== -1) {
+      out += input.slice(i, protectedEnd);
+      i = protectedEnd - 1;
+      continue;
+    }
+
     const ch = input[i]!;
+    if (((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) && isWordBoundaryChar(input[i - 1])) {
+      const match = input.slice(i).match(/^([A-Za-z]+(?:\.[A-Za-z]+)*)([0-9]*)/);
+      if (match) {
+        const basePath = match[1]!;
+        const digits = match[2] ?? '';
+        const end = i + basePath.length + digits.length;
+        const next = input[end];
 
-    if (ch === '\\') {
-      if (i + 1 < input.length) {
-        out += ch + input[i + 1]!;
-        i++;
-      } else {
-        out += ch;
-      }
-      continue;
-    }
+        if (next === undefined || !/[A-Za-z.]/.test(next)) {
+          let rewritten = TYPST_SYMBOL_REWRITES[basePath];
+          if (!rewritten && (basePath === 'sect' || basePath.startsWith('sect.'))) {
+            rewritten = `inter${basePath.slice('sect'.length)}`;
+          }
 
-    const opaque = matchTypstOpaqueSpan(input, i);
-    if (opaque) {
-      out += input.slice(i, opaque.end);
-      i = opaque.end - 1;
-      continue;
-    }
-
-    const hashCallEnd = matchHashCallEnd(input, i);
-    if (hashCallEnd !== -1) {
-      out += input.slice(i, hashCallEnd + 1);
-      i = hashCallEnd;
-      continue;
-    }
-
-    const prev = input[i - 1];
-    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
-      if (prev === undefined || !/[A-Za-z0-9_.]/.test(prev)) {
-        const match = input.slice(i).match(/^([A-Za-z]+(?:\.[A-Za-z]+)*)([0-9]*)/);
-        if (match) {
-          const basePath = match[1]!;
-          const digits = match[2] ?? '';
-          const end = i + basePath.length + digits.length;
-          const next = input[end];
-
-          if (next === undefined || !/[A-Za-z.]/.test(next)) {
-            let rewritten = TYPST_SYMBOL_REWRITES[basePath];
-            if (!rewritten && (basePath === 'sect' || basePath.startsWith('sect.'))) {
-              rewritten = `inter${basePath.slice('sect'.length)}`;
+          if (rewritten || NON_FUNCTION_GLUED_SYMBOLS.has(basePath)) {
+            const symbol = rewritten ?? basePath;
+            out += symbol;
+            if (digits.length > 0) {
+              out += ` ${digits}`;
+            } else if (next === '(') {
+              out += ' ';
+            } else if (next === '-' && input[end + 1] !== undefined && /[\s0-9]/.test(input[end + 1]!)) {
+              out += ' ';
             }
-
-            if (rewritten || NON_FUNCTION_GLUED_SYMBOLS.has(basePath)) {
-              const symbol = rewritten ?? basePath;
-              out += symbol;
-              if (digits.length > 0) {
-                out += ` ${digits}`;
-              } else if (next === '(') {
-                out += ' ';
-              } else if (next === '-' && input[end + 1] !== undefined && /[\s0-9]/.test(input[end + 1]!)) {
-                out += ' ';
-              }
-              i = end - 1;
-              continue;
-            }
+            i = end - 1;
+            continue;
           }
         }
       }
@@ -329,20 +297,24 @@ function normalizeTypstSymbolsAndSpacing(input: string): string {
   return out;
 }
 
-/** Rejoins multi-digit numbers and decimals split by `tylax` (`3 0` → `30`, `3 . 1 4` → `3.14`). */
+/** Rejoins multi-digit numbers and decimals split by `tylax` (`3 0` -> `30`, `3 . 1 4` -> `3.14`). */
 function joinSplitNumbers(input: string): string {
   let out = '';
 
   for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-
-    const opaque = matchTypstOpaqueSpan(input, i, { includeRaw: false, includeUnicodeEscape: false });
-    if (opaque) {
-      out += input.slice(i, opaque.end);
-      i = opaque.end - 1;
+    const protectedEnd = matchTypstProtectedEnd(input, i, {
+      includeRaw: true,
+      includeUnicodeEscape: false,
+      includeEscape: false,
+      includeHashCall: true,
+    });
+    if (protectedEnd !== -1) {
+      out += input.slice(i, protectedEnd);
+      i = protectedEnd - 1;
       continue;
     }
 
+    const ch = input[i]!;
     if (ch === ' ' && isDigit(out[out.length - 1]) && !endsWithSlashDenominator(out)) {
       if (isDigit(input[i + 1])) continue;
       if (input[i + 1] === '.' && input[i + 2] === ' ' && isDigit(input[i + 3])) {
@@ -358,21 +330,16 @@ function joinSplitNumbers(input: string): string {
   return out;
 }
 
-/** `#text[abc]` → `"abc"` (Typst markup text inside math). */
+/** `#text[abc]` -> `"abc"` (Typst markup text inside math). */
 function replaceTextMarkup(input: string): string {
   const token = '#text[';
   let out = '';
   let copied = 0;
 
   for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (ch === '\\') {
-      i++;
-      continue;
-    }
-    const opaque = matchTypstOpaqueSpan(input, i, { includeRaw: false, includeUnicodeEscape: false });
-    if (opaque) {
-      i = opaque.end - 1;
+    const protectedEnd = matchTypstProtectedEnd(input, i, OPAQUE_TEXT_OR_COMMENT);
+    if (protectedEnd !== -1) {
+      i = protectedEnd - 1;
       continue;
     }
     if (!input.startsWith(token, i)) continue;
@@ -389,7 +356,7 @@ function replaceTextMarkup(input: string): string {
   return copied === 0 ? input : out + input.slice(copied);
 }
 
-/** `upright(...)` → quoted upright text, keeping a `bold(...)` wrapper. */
+/** `upright(...)` -> quoted upright text, keeping a `bold(...)` wrapper. */
 function replaceUpright(input: string): string {
   return replaceCall(input, 'upright', (rawInner) => {
     const inner = rawInner.trim();
@@ -402,7 +369,7 @@ function replaceUpright(input: string): string {
       const content = boldInner.trim();
       if (isQuoted(content)) return `bold(${content})`;
       if (isPlainRun(content)) return `bold(${quote(joinRun(content))})`;
-      return `upright(${rawInner})`;
+      return null;
     }
 
     if (isPlainRun(inner)) return quote(joinRun(inner));
@@ -411,42 +378,143 @@ function replaceUpright(input: string): string {
   });
 }
 
+function rewriteLegacyStyleCalls(input: string): string {
+  let out = input;
+  for (const [from, to] of LEGACY_STYLE_CALLS) {
+    out = replaceCall(out, from, (inner) => {
+      const normalized = rewriteLegacyStyleCalls(inner).trim();
+      return normalized ? `${to}(${normalized})` : '';
+    });
+  }
+  return out;
+}
+
+function matchBareStyleKeyword(input: string, index: number): 'display' | 'inline' | null {
+  const keyword = input.startsWith('display', index) ? 'display' : input.startsWith('inline', index) ? 'inline' : null;
+  if (!keyword) return null;
+
+  const end = index + keyword.length;
+  // In Typst math mode, `display(...)` requires `(` directly after the name;
+  // `display (...)` with a space is still a bare identifier followed by parens.
+  if (!isWordBoundaryChar(input[index - 1]) || !isWordBoundaryChar(input[end]) || input[end] === '(') {
+    return null;
+  }
+  return keyword;
+}
+
+interface StyleScopeResult {
+  text: string;
+  nextIndex: number;
+  consumedMarker: boolean;
+}
+
+function scanStyleScope(
+  input: string,
+  start: number,
+  markerToken: string | null,
+  stopAtScopeEnd: boolean,
+): StyleScopeResult {
+  let out = '';
+  let depth = 0;
+
+  for (let i = start; i < input.length; i++) {
+    const ch = input[i]!;
+
+    if (stopAtScopeEnd && depth === 0) {
+      if (markerToken && input.startsWith(markerToken, i)) {
+        return { text: out, nextIndex: i + markerToken.length, consumedMarker: true };
+      }
+      // Stop before delimiters/separators that would make `display(...)` invalid
+      // (`unexpected argument`, `expected content, found array`) or cross cells/lines.
+      if (ch === ')' || ch === ']' || ch === '}' || ch === ',' || ch === ';' || ch === '&') {
+        return { text: out, nextIndex: i, consumedMarker: false };
+      }
+      if (ch === '\\' && (i + 1 === input.length || /\s/.test(input[i + 1]!))) {
+        return { text: out, nextIndex: i, consumedMarker: false };
+      }
+    }
+
+    const protectedEnd = matchTypstProtectedEnd(input, i, PROTECTED_ALL);
+    if (protectedEnd !== -1) {
+      out += input.slice(i, protectedEnd);
+      i = protectedEnd - 1;
+      continue;
+    }
+
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++;
+      out += ch;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth--;
+      out += ch;
+      continue;
+    }
+
+    const bareKeyword = matchBareStyleKeyword(input, i);
+    if (bareKeyword) {
+      const inner = scanStyleScope(input, i + bareKeyword.length, markerToken, true);
+      const body = inner.text.trim();
+      if (!body) {
+        if (out.endsWith(' ') && input[inner.nextIndex] === ' ') {
+          out = out.slice(0, -1);
+        }
+      } else {
+        const keepTrailingSpace =
+          !inner.consumedMarker &&
+          inner.nextIndex < input.length &&
+          /[&\\]/.test(input[inner.nextIndex]!) &&
+          /\s$/.test(inner.text);
+        out += `${bareKeyword}(${body})${keepTrailingSpace ? ' ' : ''}`;
+      }
+      i = inner.nextIndex - 1;
+      continue;
+    }
+
+    out += ch;
+  }
+
+  return { text: out, nextIndex: input.length, consumedMarker: false };
+}
+
+/**
+ * Rewrites `scriptstyle(...)`/`scriptscriptstyle(...)` to `script(...)`/`sscript(...)`
+ * and wraps bare `display`/`inline` style switches into `display(...)`/`inline(...)`.
+ */
+function normalizeStyleFunctions(input: string, styleEndMarker?: string): string {
+  const withCalls = rewriteLegacyStyleCalls(input);
+  const markerToken = styleEndMarker ? quote(styleEndMarker) : null;
+  let out = scanStyleScope(withCalls, 0, markerToken, false).text;
+  if (markerToken && out.includes(markerToken)) {
+    out = out.replaceAll(` ${markerToken}`, '').replaceAll(`${markerToken} `, '').replaceAll(markerToken, '');
+  }
+  return out;
+}
+
 /**
  * Escapes `%` as `\%` in Typst math so Markdown parsers (e.g. Obsidian) do not
  * interpret `%` or `%%` as comments, while leaving quoted strings, Typst
- * comments, and `#call(...)` code arguments (such as `20%`) untouched.
+ * comments, raw spans, and `#call(...)` code arguments (such as `20%`) untouched.
  */
 function escapeMathPercent(input: string): string {
   if (!input.includes('%')) return input;
 
   let out = '';
   for (let i = 0; i < input.length; i++) {
+    const protectedEnd = matchTypstProtectedEnd(input, i, {
+      includeRaw: true,
+      includeUnicodeEscape: false,
+      includeEscape: true,
+      includeHashCall: true,
+    });
+    if (protectedEnd !== -1) {
+      out += input.slice(i, protectedEnd);
+      i = protectedEnd - 1;
+      continue;
+    }
+
     const ch = input[i]!;
-
-    if (ch === '\\') {
-      if (i + 1 < input.length) {
-        out += ch + input[i + 1]!;
-        i++;
-      } else {
-        out += ch;
-      }
-      continue;
-    }
-
-    const opaque = matchTypstOpaqueSpan(input, i, { includeRaw: false, includeUnicodeEscape: false });
-    if (opaque) {
-      out += input.slice(i, opaque.end);
-      i = opaque.end - 1;
-      continue;
-    }
-
-    const hashCallEnd = matchHashCallEnd(input, i);
-    if (hashCallEnd !== -1) {
-      out += input.slice(i, hashCallEnd + 1);
-      i = hashCallEnd;
-      continue;
-    }
-
     if (ch === '%') {
       out += '\\%';
       continue;
@@ -460,10 +528,10 @@ function escapeMathPercent(input: string): string {
 
 /**
  * Rewrites Typst math output so boxed formulas use `boxed(...)`, upright text
- * is quoted, deprecated/glued symbols are fixed, and split numbers are rejoined
- * while italic words stay spaced.
+ * is quoted, style switches use function calls, deprecated/glued symbols are
+ * fixed, and split numbers are rejoined while italic words stay spaced.
  */
-export function normalizeTypstMath(input: string): string {
+export function normalizeTypstMath(input: string, options: NormalizeTypstMathOptions = {}): string {
   if (!input) return input;
   let out = unwrapEquationWrapper(input);
   out = replaceBoxedMarkup(out);
@@ -471,93 +539,27 @@ export function normalizeTypstMath(input: string): string {
   out = replaceUpright(out);
   out = normalizeTypstSymbolsAndSpacing(out);
   out = joinSplitNumbers(out);
+  out = normalizeStyleFunctions(out, options.styleEndMarker);
   out = escapeMathPercent(out);
   // `bold(#text[abc])` is handled because the text markup is already quoted.
   return out;
 }
 
-interface CommandReplace {
-  /** Command name without the leading backslash. */
-  command: string;
-  /** Builds the replacement from the raw argument. */
-  replace: (argument: string) => string;
-}
+/**
+ * Full LaTeX -> Typst math conversion pipeline combining LaTeX preprocessing,
+ * brace-group style scope preservation, raw conversion, and Typst normalization.
+ */
+export function convertLatexMath(latex: string, rawConvert: (latex: string) => string): string {
+  const preprocessed = preprocessLatexMath(latex);
+  const hasScopedStyle = /\\(?:display|text)style(?![A-Za-z])/.test(preprocessed);
 
-const COMMAND_REPLACEMENTS: CommandReplace[] = [
-  // Bold upright text: keep the bold weight but typeset it as text, so the
-  // result is `bold("abc")` instead of markup (`*a b c*`).
-  { command: 'textbf', replace: (arg) => `\\boldsymbol{\\text{${arg}}}` },
-  { command: 'textrm', replace: (arg) => `\\text{${arg}}` },
-  { command: 'textup', replace: (arg) => `\\text{${arg}}` },
-  { command: 'textnormal', replace: (arg) => `\\text{${arg}}` },
-  // `\textsf{ABC}` converts to a bare word (`ABC`), which Typst rejects.
-  { command: 'textsf', replace: (arg) => `\\mathsf{${arg}}` },
-  // Typst has no `mathnormal`; the argument is already math italic.
-  { command: 'mathnormal', replace: (arg) => arg },
-];
-
-/** Argument-free LaTeX commands normalized to Typst-friendly forms before conversion. */
-const BARE_COMMAND_REPLACEMENTS: Readonly<Record<string, string>> = {
-  lt: '<',
-  gt: '>',
-};
-
-/** Rewrites LaTeX upright-text and relation commands before conversion. */
-export function preprocessLatexMath(latex: string): string {
-  if (!latex.includes('\\')) return latex;
-
-  let out = latex;
-  for (const { command, replace } of COMMAND_REPLACEMENTS) {
-    const token = `\\${command}{`;
-    let from = 0;
-
-    while (true) {
-      const idx = out.indexOf(token, from);
-      if (idx === -1) break;
-
-      // Skip an escaped command such as `\\textbf`.
-      if (countPrecedingBackslashes(out, idx) % 2 === 1) {
-        from = idx + token.length;
-        continue;
-      }
-
-      const close = findClosingDelimiter(out, idx + token.length - 1, '{', '}', { skipOpaque: false });
-      if (close === -1) break;
-
-      out = out.slice(0, idx) + replace(out.slice(idx + token.length, close)) + out.slice(close + 1);
-      from = idx + 1;
-    }
+  let styleEndMarker: string | undefined;
+  let conversionInput = preprocessed;
+  if (hasScopedStyle) {
+    styleEndMarker = 'TYPSTMATESTYLEEND';
+    while (preprocessed.includes(styleEndMarker)) styleEndMarker += 'X';
+    conversionInput = annotateLatexStyleScopes(preprocessed, styleEndMarker);
   }
 
-  let rewritten = '';
-  let copied = 0;
-  for (let i = 0; i < out.length; i++) {
-    if (out[i] !== '\\' || countPrecedingBackslashes(out, i) % 2 === 1) continue;
-
-    // Preserve literal prose inside `\text{...}`.
-    if (out.startsWith('\\text{', i)) {
-      const close = findClosingDelimiter(out, i + '\\text'.length, '{', '}', { skipOpaque: false });
-      if (close !== -1) {
-        i = close;
-        continue;
-      }
-    }
-
-    let end = i + 1;
-    while (end < out.length && /[A-Za-z]/.test(out[end]!)) end++;
-    if (end === i + 1) continue;
-
-    const cmd = out.slice(i + 1, end);
-    const replacement = BARE_COMMAND_REPLACEMENTS[cmd];
-    if (replacement === undefined) {
-      i = end - 1;
-      continue;
-    }
-
-    rewritten += out.slice(copied, i) + replacement;
-    copied = end;
-    i = end - 1;
-  }
-
-  return copied === 0 ? out : rewritten + out.slice(copied);
+  return normalizeTypstMath(rawConvert(conversionInput), { styleEndMarker });
 }

@@ -177,7 +177,7 @@ export const DEFAULT_SETTINGS: Settings = {
         {
           id: 'display',
           renderingEngine: RenderingEngine.TypstSVG,
-          format: '#set page(margin: (x: 0pt, y: 0.3125em))\n#math.equation($ {CODE} $, block: false)',
+          format: '#set page(margin: (x: 0pt, y: 0.3125em))\n$display({CODE})$',
           styling: InlineStyling.Inline,
           noPreamble: false,
           fitToNoteWidth: false,

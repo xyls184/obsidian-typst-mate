@@ -14,6 +14,11 @@ export interface TypstOpaqueOptions {
   includeUnicodeEscape?: boolean;
 }
 
+export interface TypstProtectedOptions extends TypstOpaqueOptions {
+  includeEscape?: boolean;
+  includeHashCall?: boolean;
+}
+
 export interface TypstOpaqueScan {
   stripped: string;
   hasString: boolean;
@@ -180,4 +185,41 @@ export function scanTypstOpaqueSpans(code: string): TypstOpaqueScan {
   }
 
   return { stripped, hasString, hasComment, hasRaw };
+}
+
+/** Matches an unescaped Typst `#ident(...)` code call starting at `hashIndex`, returning its closing `)` index or `-1`. */
+export function matchHashCallEnd(input: string, hashIndex: number): number {
+  if (input[hashIndex] !== '#' || countPrecedingBackslashes(input, hashIndex) % 2 === 1) return -1;
+  const tail = input.slice(hashIndex + 1);
+  const identMatch = tail.match(/^[A-Za-z_][A-Za-z0-9_.-]*/);
+  if (!identMatch) return -1;
+
+  let cursor = hashIndex + 1 + identMatch[0].length;
+  while (input[cursor] === ' ') cursor++;
+  if (input[cursor] !== '(') return -1;
+
+  return findClosingDelimiter(input, cursor, '(', ')');
+}
+
+/**
+ * Matches a protected Typst span starting at `index` (opaque spans, optional
+ * `\` escapes, and optional `#ident(...)` calls) and returns its exclusive end
+ * index, or `-1` if none starts at `index`.
+ */
+export function matchTypstProtectedEnd(text: string, index: number, options: TypstProtectedOptions = {}): number {
+  const { includeRaw = true, includeUnicodeEscape = true, includeEscape = true, includeHashCall = false } = options;
+
+  const opaque = matchTypstOpaqueSpan(text, index, { includeRaw, includeUnicodeEscape });
+  if (opaque) return opaque.end;
+
+  if (includeEscape && text[index] === '\\') {
+    return Math.min(index + 2, text.length);
+  }
+
+  if (includeHashCall && text[index] === '#') {
+    const hashEnd = matchHashCallEnd(text, index);
+    if (hashEnd !== -1) return hashEnd + 1;
+  }
+
+  return -1;
 }

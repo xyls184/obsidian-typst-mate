@@ -26,7 +26,7 @@ const TYPST_MATH_NAMES = new Set<string>([
 ]);
 
 const TYPST_CONSTRUCT_CALL_RE =
-  /\b(?:cases|mat|vec|frac|binom|boxed|upright|bold|italic|cal|bb|frak|sans|mono|serif|lr|op|cancel|attach|scripts|limits|stretch|overbrace|underbrace|overbracket|underbracket|overparen|underparen|overshell|undershell|overline|underline)\s*\(/;
+  /\b(?:cases|mat|vec|frac|binom|boxed|display|inline|script|sscript|upright|bold|italic|cal|bb|frak|sans|mono|serif|lr|op|cancel|attach|scripts|limits|stretch|overbrace|underbrace|overbracket|underbracket|overparen|underparen|overshell|undershell|overline|underline)\s*\(/;
 
 /**
  * Returns true if `name(...)` starting at `openParenIdx` uses Typst-specific
@@ -184,7 +184,7 @@ export function isStandaloneLatex(text: string): boolean {
 
   // Must begin with a backslash LaTeX command
   const startsWithLatexCommand =
-    /^\\(frac|sqrt|sum|int|prod|lim|alpha|beta|gamma|delta|theta|lambda|pi|sigma|omega|partial|nabla|infty|times|cdot|pm|begin|mathbf|mathbb|mathcal|text)(?![a-zA-Z])/.test(
+    /^\\(frac|dfrac|tfrac|cfrac|sqrt|sum|int|prod|lim|alpha|beta|gamma|delta|theta|lambda|pi|sigma|omega|partial|nabla|infty|times|cdot|pm|begin|mathbf|mathbb|mathcal|text|displaystyle|textstyle|scriptstyle|scriptscriptstyle)(?![a-zA-Z])/.test(
       trimmed,
     );
 

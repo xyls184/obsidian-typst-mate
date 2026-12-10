@@ -134,6 +134,51 @@ describe('normalizeTypstMath', () => {
     expect(normalizeTypstMath('/* a /* 1 0 */ 2 0 */ 3 0')).toBe('/* a /* 1 0 */ 2 0 */ 30');
     expect(normalizeTypstMath('// "\n#text[abc]')).toBe('// "\n"abc"');
   });
+
+  it('wraps bare display/inline keywords and normalizes legacy style calls', () => {
+    expect(normalizeTypstMath('display integral_(0)^(1) f (x)thin dif x')).toBe(
+      'display(integral_(0)^(1) f (x)thin dif x)',
+    );
+    expect(normalizeTypstMath('inline integral_(0)^(1) f (x)thin dif x')).toBe(
+      'inline(integral_(0)^(1) f (x)thin dif x)',
+    );
+    expect(normalizeTypstMath('display (x + y)^(2)')).toBe('display((x + y)^(2))');
+    expect(normalizeTypstMath('display(frac(1, 2))')).toBe('display(frac(1, 2))');
+    expect(normalizeTypstMath('scriptstyle(x + y) + scriptscriptstyle(z)')).toBe('script(x + y) + sscript(z)');
+    expect(normalizeTypstMath('scriptstyle(a + scriptscriptstyle(b))')).toBe('script(a + sscript(b))');
+    expect(normalizeTypstMath('display, scriptstyle(), inline')).toBe(', , ');
+    expect(normalizeTypstMath('display')).toBe('');
+    expect(normalizeTypstMath('inline')).toBe('');
+  });
+
+  it('stops bare display/inline wrapping at commas, semicolons, alignment tabs, line breaks, and closing delimiters', () => {
+    expect(normalizeTypstMath('display 1/2, x > 0')).toBe('display(1/2), x > 0');
+    expect(normalizeTypstMath('display 1/2; x > 0')).toBe('display(1/2); x > 0');
+    expect(normalizeTypstMath('cases(display 1/x\\, & x > 0, 0\\, & x <= 0)')).toBe(
+      'cases(display(1/x\\,) & x > 0, 0\\, & x <= 0)',
+    );
+    expect(normalizeTypstMath('display integral_(0)^(1) f(x)d x & = 1 \\ display sum_(i = 1)^(n) i & = n')).toBe(
+      'display(integral_(0)^(1) f(x)d x) & = 1 \\ display(sum_(i = 1)^(n) i) & = n',
+    );
+    expect(normalizeTypstMath('(display 1/2) + frac(display 1 + 1/x, display 2 + 1/y)')).toBe(
+      '(display(1/2)) + frac(display(1 + 1/x), display(2 + 1/y))',
+    );
+    expect(normalizeTypstMath('a + display sum_(i = 1)^(n) 1/i + inline integral_(0)^(1) x thin d x')).toBe(
+      'a + display(sum_(i = 1)^(n) 1/i + inline(integral_(0)^(1) x thin d x))',
+    );
+  });
+
+  it('restores brace scopes using styleEndMarker and ignores display/inline in opaque spans', () => {
+    expect(
+      normalizeTypstMath('display integral_(0)^(1) f (x)thin d x #text[MARK] + 1/2', { styleEndMarker: 'MARK' }),
+    ).toBe('display(integral_(0)^(1) f (x)thin d x) + 1/2');
+    expect(normalizeTypstMath('display a inline b #text[MARK] c #text[MARK] + d', { styleEndMarker: 'MARK' })).toBe(
+      'display(a inline(b) c) + d',
+    );
+    expect(normalizeTypstMath('"display x" + /* inline y */ `display z` + #func(display x) %')).toBe(
+      '"display x" + /* inline y */ `display z` + #func(display x) \\%',
+    );
+  });
 });
 
 describe('preprocessLatexMath', () => {
@@ -165,6 +210,29 @@ describe('preprocessLatexMath', () => {
     expect(preprocessLatexMath('\\left\\lt x \\right\\gt')).toBe('\\left< x \\right>');
     expect(preprocessLatexMath('a \\ltimes b + c \\gtrless d + \\\\lt + \\text{a \\lt b}')).toBe(
       'a \\ltimes b + c \\gtrless d + \\\\lt + \\text{a \\lt b}',
+    );
+    expect(preprocessLatexMath('\\text{keep \\textbf{bold} and \\frac{1}{n}x}')).toBe(
+      '\\text{keep \\textbf{bold} and \\frac{1}{n}x}',
+    );
+  });
+
+  it('inserts separating space after \\frac/\\tfrac before gluing tokens without breaking scripts or punctuation', () => {
+    expect(preprocessLatexMath('\\frac{1}{n}\\sum_{i=1}^n X_i')).toBe('\\frac{1}{n} \\sum_{i=1}^n X_i');
+    expect(preprocessLatexMath('\\frac{A}{\\sigma}e^{x}')).toBe('\\frac{A}{\\sigma} e^{x}');
+    expect(preprocessLatexMath('\\frac{x}{z}P')).toBe('\\frac{x}{z} P');
+    expect(preprocessLatexMath('\\frac{2}{n}Z_\\alpha')).toBe('\\frac{2}{n} Z_\\alpha');
+    expect(preprocessLatexMath('\\frac{1}{x}(y)')).toBe('\\frac{1}{x} (y)');
+    expect(preprocessLatexMath('\\frac{1}{n}\\left(\\sum_{i=1}^n X_i\\right)')).toBe(
+      '\\frac{1}{n} \\left(\\sum_{i=1}^n X_i\\right)',
+    );
+    expect(preprocessLatexMath('\\frac{1}{x}0')).toBe('\\frac{1}{x} 0');
+    expect(preprocessLatexMath('\\frac{1}{n}\\,x')).toBe('\\frac{1}{n} \\,x');
+    expect(preprocessLatexMath('\\frac{a}{b}\\frac{c}{d}')).toBe('\\frac{a}{b} \\frac{c}{d}');
+    expect(preprocessLatexMath('\\tfrac{1}{n}\\sum_{i=1}^n X_i')).toBe('\\tfrac{1}{n} \\sum_{i=1}^n X_i');
+    expect(preprocessLatexMath('\\frac1n\\sum_{i=1}^n X_i')).toBe('\\frac1n \\sum_{i=1}^n X_i');
+    expect(preprocessLatexMath('{\\frac{1}{n}}\\sum_{i=1}^n X_i')).toBe('{\\frac{1}{n}} \\sum_{i=1}^n X_i');
+    expect(preprocessLatexMath("\\frac{1}{n}^2 + \\frac{1}{n}_i + \\frac{1}{n}' + \\frac{1}{n}\\\\ x")).toBe(
+      "\\frac{1}{n}^2 + \\frac{1}{n}_i + \\frac{1}{n}' + \\frac{1}{n}\\\\ x",
     );
   });
 });

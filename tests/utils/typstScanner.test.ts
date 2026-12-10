@@ -3,7 +3,9 @@ import {
   countPrecedingBackslashes,
   findClosingDelimiter,
   findClosingQuote,
+  matchHashCallEnd,
   matchTypstOpaqueSpan,
+  matchTypstProtectedEnd,
   scanTypstOpaqueSpans,
 } from '../../src/utils/typstScanner';
 
@@ -57,5 +59,17 @@ describe('typstScanner', () => {
     expect(scan.stripped).not.toContain('str');
     expect(scan.stripped).not.toContain('line');
     expect(scan.stripped).not.toContain('raw');
+  });
+
+  it('matches unescaped #ident(...) calls and protected spans consistently', () => {
+    expect(matchHashCallEnd('#box(fill: red)[x]', 0)).toBe(14);
+    expect(matchHashCallEnd('#math.equation (x)', 0)).toBe(17);
+    expect(matchHashCallEnd('\\#box(x)', 1)).toBe(-1);
+    expect(matchHashCallEnd('\\\\#box(x)', 2)).toBe(8);
+    expect(matchHashCallEnd('#box[x]', 0)).toBe(-1);
+
+    expect(matchTypstProtectedEnd('a\\#box(x)', 2, { includeHashCall: true })).toBe(-1);
+    expect(matchTypstProtectedEnd('#func(x) + 1', 0, { includeHashCall: true })).toBe(8);
+    expect(matchTypstProtectedEnd('\\u{41}x', 0)).toBe(6);
   });
 });
