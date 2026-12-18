@@ -129,6 +129,8 @@ export async function collectRangeConversionEdits(
  * entire note.
  */
 export async function convertActiveLatexToTypst(plugin: ObsidianTypstMate, editor?: Editor): Promise<void> {
+  if (!plugin.typstManager.ready) await plugin.typstManager.whenReady();
+
   let targetEditor = editor;
   if (!targetEditor) {
     const activeView = plugin.app.workspace.getActiveViewOfType(MarkdownView);
@@ -221,7 +223,7 @@ export async function convertActiveLatexToTypst(plugin: ObsidianTypstMate, edito
  * so the browser never performs a duplicate default paste.
  */
 export async function handleLatexPaste(plugin: ObsidianTypstMate, evt: ClipboardEvent, editor: Editor): Promise<void> {
-  if (!plugin.settings.autoConvertLatexOnPaste) return;
+  if (!plugin.settings.autoConvertLatexOnPaste || !plugin.typstManager.ready) return;
   if (evt.clipboardData?.files?.length) return;
 
   const text = evt.clipboardData?.getData('text/plain');

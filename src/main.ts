@@ -98,10 +98,8 @@ export default class ObsidianTypstMate extends Plugin {
     // 色を設定
     this.applyBaseColor();
     // アイコンを追加
-    if (!Platform.isMobile) {
-      addIcon('typst-fill', TYPST_SVG_FILL);
-      addIcon('typst-stroke', TYPST_SVG_STROKE);
-    }
+    addIcon('typst-fill', TYPST_SVG_FILL);
+    addIcon('typst-stroke', TYPST_SVG_STROKE);
     // マニフェストの読み込みと Wasm のパスを設定
     let version = this.manifest?.version;
     if (!version) {
@@ -130,8 +128,8 @@ export default class ObsidianTypstMate extends Plugin {
     // EditorHelper を設定する
     this.editorHelper = new EditorHelper(this);
 
+    this.registerView(TypstToolsView.viewtype, (leaf) => new TypstToolsView(leaf, this));
     if (!Platform.isMobile) {
-      this.registerView(TypstToolsView.viewtype, (leaf) => new TypstToolsView(leaf, this));
       this.registerView(TypstTextView.viewtype, (leaf) => new TypstTextView(leaf, this));
       this.registerView(TypstPreviewView.viewtype, (leaf) => new TypstPreviewView(leaf, this));
     }
@@ -149,20 +147,24 @@ export default class ObsidianTypstMate extends Plugin {
       if (!Platform.isMobile) {
         // View を登録
         this.registerExtensions(['typ'], TypstTextView.viewtype);
-        if (
-          this.settings.openTypstToolsOnStartup &&
-          this.app.workspace.getLeavesOfType(TypstToolsView.viewtype).length === 0
-        )
-          this.activateLeaf();
+      }
+      if (
+        this.settings.openTypstToolsOnStartup &&
+        this.app.workspace.getLeavesOfType(TypstToolsView.viewtype).length === 0
+      ) {
+        if (Platform.isMobile) {
+          const leaf = this.app.workspace.getLeftLeaf(false);
+          void leaf?.setViewState({ type: TypstToolsView.viewtype, active: false });
+        } else {
+          void this.activateLeaf();
+        }
       }
 
       // コマンドを登録する
       this.addCommands();
 
-      if (!Platform.isMobile) {
-        // LaTeX 変換ボタン
-        this.updateRibbonIcon();
-      }
+      // LaTeX 変換ボタン
+      this.updateRibbonIcon();
 
       // 監視を登録する
       this.registerListeners();
@@ -331,6 +333,22 @@ export default class ObsidianTypstMate extends Plugin {
 
   private addCommands() {
     this.addCommand({
+      id: 'tools-open',
+      name: t('commands.openTypstTools'),
+      callback: async () => {
+        await this.activateLeaf(true);
+      },
+    });
+
+    this.addCommand({
+      id: 'tex2typ',
+      name: t('commands.replaceTexWithTypst'),
+      editorCallback: async (editor) => {
+        await this.convertActiveLatexToTypst(editor);
+      },
+    });
+
+    this.addCommand({
       id: 'refresh-all-formulas',
       name: t('commands.refreshAllFormulas'),
       callback: async () => {
@@ -342,28 +360,12 @@ export default class ObsidianTypstMate extends Plugin {
     if (Platform.isMobile) return;
 
     this.addCommand({
-      id: 'tools-open',
-      name: t('commands.openTypstTools'),
-      callback: async () => {
-        await this.activateLeaf(true);
-      },
-    });
-
-    this.addCommand({
       id: 'toggle-background-rendering',
       name: t('commands.toggleBackgroundRendering'),
       callback: async () => {
         this.settings.enableBackgroundRendering = !this.settings.enableBackgroundRendering;
         await this.saveSettings();
         await this.reload(false);
-      },
-    });
-
-    this.addCommand({
-      id: 'tex2typ',
-      name: t('commands.replaceTexWithTypst'),
-      editorCallback: async (editor) => {
-        await this.convertActiveLatexToTypst(editor);
       },
     });
 
@@ -432,6 +434,9 @@ export default class ObsidianTypstMate extends Plugin {
           if (!path) return;
           const cache = this.app.metadataCache.getCache(path);
           if (cache) this.typstManager.syncFileCache(cache);
+        }),
+        this.app.workspace.on('editor-paste', (evt, editor) => {
+          void handleLatexPaste(this, evt, editor);
         }),
         this.app.workspace.on('resize', refresh),
       );

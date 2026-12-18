@@ -1,4 +1,4 @@
-import { ButtonComponent, DropdownComponent, ItemView, Platform, type WorkspaceLeaf } from 'obsidian';
+import { ButtonComponent, DropdownComponent, ItemView, Notice, Platform, type WorkspaceLeaf } from 'obsidian';
 
 import { t } from '@/i18n';
 import type ObsidianTypstMate from '@/main';
@@ -39,17 +39,17 @@ export class TypstToolsView extends ItemView {
     // メニュー
     const menuEl = container.createEl('div');
     menuEl.className = 'typstmate-menu';
+    const isDesktop = Platform.isDesktop && !Platform.isMobile;
     this.dropdown = new DropdownComponent(menuEl);
-    if (Platform.isDesktop) {
+    if (isDesktop) {
       this.dropdown
         .addOption('symbols', t('views.typstTools.dropdown.symbols'))
         .addOption('detypify', t('views.typstTools.dropdown.detypify'))
         .addOption('packages', t('views.typstTools.dropdown.packages'))
-        .addOption('quiver', t('views.typstTools.dropdown.quiver'));
+        .addOption('quiver', t('views.typstTools.dropdown.quiver'))
+        .addOption('snippets', t('views.typstTools.dropdown.snippets'));
     }
-    this.dropdown
-      .addOption('snippets', t('views.typstTools.dropdown.snippets'))
-      .addOption('converter', t('views.typstTools.dropdown.converter'));
+    this.dropdown.addOption('converter', t('views.typstTools.dropdown.converter'));
 
     this.onChangeHandler = (value: string) => {
       contentEl.empty();
@@ -95,6 +95,7 @@ export class TypstToolsView extends ItemView {
           latex.addClass('typstmate-form-control');
           latex.addEventListener('input', async () => {
             try {
+              if (!this.plugin.typstManager.ready) await this.plugin.typstManager.whenReady();
               switch (dropdown.getValue()) {
                 case 'math-eq':
                   typst.value = await this.plugin.typst!.latexeq_to_typm(latex.value);
@@ -117,6 +118,7 @@ export class TypstToolsView extends ItemView {
           typst.addClass('typstmate-form-control');
           typst.addEventListener('input', async () => {
             try {
+              if (!this.plugin.typstManager.ready) await this.plugin.typstManager.whenReady();
               switch (dropdown.getValue()) {
                 case 'math-eq':
                   latex.value = await this.plugin.typst!.typm_to_latexeq(typst.value);
@@ -143,13 +145,14 @@ export class TypstToolsView extends ItemView {
           button.onClickEvent(async () => {
             switch (dropdown.getValue()) {
               case 'math-eq':
-                navigator.clipboard.writeText(`$ ${typst.value} $`);
+                await navigator.clipboard.writeText(`$ ${typst.value} $`);
                 break;
               case 'markup-doc':
               case 'cetz-tikz':
-                navigator.clipboard.writeText(typst.value);
+                await navigator.clipboard.writeText(typst.value);
                 break;
             }
+            new Notice(t('notices.copiedToClipboard'));
           });
 
           break;
@@ -158,19 +161,21 @@ export class TypstToolsView extends ItemView {
     };
     this.dropdown.onChange(this.onChangeHandler);
 
-    new ButtonComponent(menuEl)
-      .setIcon('refresh-ccw')
-      .setTooltip(t('views.typstTools.tooltips.reload'))
-      .onClick(() => {
-        switch (this.dropdown.getValue()) {
-          case 'symbols':
-            contentEl.createEl('iframe').src = 'https://typst.app/docs/reference/symbols/sym/';
-            break;
-          case 'packages':
-            contentEl.createEl('iframe').src = 'https://typst.app/universe/search/';
-            break;
-        }
-      });
+    if (isDesktop) {
+      new ButtonComponent(menuEl)
+        .setIcon('refresh-ccw')
+        .setTooltip(t('views.typstTools.tooltips.reload'))
+        .onClick(() => {
+          switch (this.dropdown.getValue()) {
+            case 'symbols':
+              contentEl.createEl('iframe').src = 'https://typst.app/docs/reference/symbols/sym/';
+              break;
+            case 'packages':
+              contentEl.createEl('iframe').src = 'https://typst.app/universe/search/';
+              break;
+          }
+        });
+    }
 
     // content
     const contentEl = container.createEl('div');

@@ -1,4 +1,4 @@
-import { Notice, Setting, type TextComponent, type ToggleComponent } from 'obsidian';
+import { Notice, Platform, Setting, type TextComponent, type ToggleComponent } from 'obsidian';
 
 import { DEFAULT_SETTINGS } from '@/data/settings';
 import { t } from '@/i18n';
@@ -10,6 +10,11 @@ export function addEditorTab(
   activeTab: 'Decoration' | 'Popup' | 'Action',
   setActiveTab: (tab: 'Decoration' | 'Popup' | 'Action') => void,
 ) {
+  if (Platform.isMobile) {
+    addLatexConversionSettings(plugin, containerEl);
+    return;
+  }
+
   const subTabsEl = containerEl.createDiv('typstmate-processor-tabs');
   const subTabs: { id: 'Decoration' | 'Popup' | 'Action'; name: string }[] = [
     { id: 'Decoration', name: t('settings.editor.subTabs.decoration') },
@@ -214,6 +219,10 @@ function addActionSettings(plugin: ObsidianTypstMate, containerEl: HTMLElement) 
       });
     });
 
+  addLatexConversionSettings(plugin, containerEl);
+}
+
+function addLatexConversionSettings(plugin: ObsidianTypstMate, containerEl: HTMLElement) {
   new Setting(containerEl).setName(t('settings.editor.latexConversion')).setHeading();
 
   new Setting(containerEl)
