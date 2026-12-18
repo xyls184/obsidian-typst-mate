@@ -1,4 +1,4 @@
-import { MarkdownView, Notice } from 'obsidian';
+import { MarkdownView, Notice, Platform } from 'obsidian';
 
 import { BASE_COLOR_VAR } from '@/constants';
 import { jumpFromClickPlugin } from '@/editor/shared/extensions/JumpFromClick';
@@ -18,9 +18,11 @@ export default class TypstSVGElement extends TypstElement {
       this.menu.showAtPosition({ x: event.pageX, y: event.pageY });
     });
 
-    this.addEventListener('click', async (event) => {
-      await this.jump(event);
-    });
+    if (!Platform.isMobile) {
+      this.addEventListener('click', async (event) => {
+        await this.jump(event);
+      });
+    }
   }
 
   constructor() {

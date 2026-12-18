@@ -77,3 +77,11 @@
 .typstmate-excalidraw {
   overflow: visible;
 }
+
+.is-mobile .typstmate-display,
+.is-mobile .typstmate-codeblock {
+  overflow-x: auto;
+  overflow-y: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}

@@ -14,3 +14,16 @@ typstmate-svg {
 .typst-text:hover circle {
   fill: var(--interactive-accent) !important;
 }
+
+.is-mobile .typst-text {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.is-mobile .typst-text:hover path,
+.is-mobile .typst-text:hover use,
+.is-mobile .typst-text:hover rect,
+.is-mobile .typst-text:hover polygon,
+.is-mobile .typst-text:hover circle {
+  fill: unset !important;
+}

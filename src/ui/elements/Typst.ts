@@ -1,4 +1,4 @@
-import { MarkdownView, Menu, Notice } from 'obsidian';
+import { MarkdownView, Menu, Notice, Platform } from 'obsidian';
 
 import { DEFAULT_FONT_SIZE } from '@/constants';
 import { updateDiagnosticEffect } from '@/editor/shared/extensions/Diagnostic';
@@ -30,7 +30,7 @@ export default abstract class TypstElement extends HTMLElement {
       navigator.clipboard.writeText(
         formatted.replaceAll(
           'fontsize',
-          `${(this.plugin.app.vault.config.baseFontSize ?? DEFAULT_FONT_SIZE) / 1.25}pt`,
+          `${(this.plugin.app.vault.config?.baseFontSize ?? DEFAULT_FONT_SIZE) / 1.25}pt`,
         ),
       );
       new Notice(t('notices.copiedToClipboard'));
@@ -46,6 +46,7 @@ export default abstract class TypstElement extends HTMLElement {
    * lint pass while scrolling.
    */
   private isActiveRegion(): boolean {
+    if (Platform.isMobile) return false;
     const view = this.plugin.app.workspace.getActiveFileView();
     if (!(view instanceof MarkdownView)) return false;
 

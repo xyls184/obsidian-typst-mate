@@ -1,4 +1,4 @@
-import { debounce, Notice, Setting } from 'obsidian';
+import { debounce, Notice, Platform, Setting } from 'obsidian';
 
 import { DEFAULT_SETTINGS } from '@/data/settings';
 import { t, tFragment } from '@/i18n';
@@ -35,27 +35,30 @@ export function addAdvancedTab(plugin: ObsidianTypstMate, containerEl: HTMLEleme
     href: 'https://github.com/azyarashi/obsidian-typst-mate/releases/tag/2.2.28',
   });
 
-  new Setting(containerEl).setName(t('settings.advanced.enableDebugger')).addToggle((toggle) => {
-    toggle.setValue(plugin.settings.enableDebugger);
-    toggle.onChange((value) => {
-      plugin.settings.enableDebugger = value;
-      plugin.saveSettings();
-
-      if (value) (document.querySelector('.typstmate-debug-panel') as HTMLElement).show();
-      else (document.querySelector('.typstmate-debug-panel') as HTMLElement).hide();
-    });
-  });
-
-  new Setting(containerEl)
-    .setName(t('settings.advanced.openTypstToolsOnStartup'))
-    .setDesc(t('settings.advanced.openTypstToolsOnStartupDesc'))
-    .addToggle((toggle) => {
-      toggle.setValue(plugin.settings.openTypstToolsOnStartup);
+  if (!Platform.isMobile) {
+    new Setting(containerEl).setName(t('settings.advanced.enableDebugger')).addToggle((toggle) => {
+      toggle.setValue(plugin.settings.enableDebugger);
       toggle.onChange((value) => {
-        plugin.settings.openTypstToolsOnStartup = value;
+        plugin.settings.enableDebugger = value;
         plugin.saveSettings();
+
+        const panel = document.querySelector('.typstmate-debug-panel') as HTMLElement | null;
+        if (value) panel?.show();
+        else panel?.hide();
       });
     });
+
+    new Setting(containerEl)
+      .setName(t('settings.advanced.openTypstToolsOnStartup'))
+      .setDesc(t('settings.advanced.openTypstToolsOnStartupDesc'))
+      .addToggle((toggle) => {
+        toggle.setValue(plugin.settings.openTypstToolsOnStartup);
+        toggle.onChange((value) => {
+          plugin.settings.openTypstToolsOnStartup = value;
+          plugin.saveSettings();
+        });
+      });
+  }
 
   new Setting(containerEl)
     .setName(t('settings.advanced.enableMathjaxFallback'))
@@ -84,14 +87,16 @@ export function addAdvancedTab(plugin: ObsidianTypstMate, containerEl: HTMLEleme
     });
   });
 
-  const div = containerEl.createDiv();
-  div.textContent = t('settings.advanced.snippetsManaged');
-  const a = div.createEl('a', { text: t('settings.advanced.openSnippetManager') });
-  a.href = '#';
-  a.style.cursor = 'pointer';
-  a.addEventListener('click', async (e) => {
-    e.preventDefault();
-    await plugin.activateLeaf(true, 'snippets');
-    plugin.app.setting.close();
-  });
+  if (!Platform.isMobile) {
+    const div = containerEl.createDiv();
+    div.textContent = t('settings.advanced.snippetsManaged');
+    const a = div.createEl('a', { text: t('settings.advanced.openSnippetManager') });
+    a.href = '#';
+    a.style.cursor = 'pointer';
+    a.addEventListener('click', async (e) => {
+      e.preventDefault();
+      await plugin.activateLeaf(true, 'snippets');
+      plugin.app.setting.close();
+    });
+  }
 }

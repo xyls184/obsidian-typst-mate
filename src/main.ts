@@ -87,7 +87,7 @@ export default class ObsidianTypstMate extends Plugin {
     const vault = app.vault;
     const adapter = vault.adapter;
 
-    if (Platform.isDesktopApp) {
+    if (Platform.isDesktopApp && !Platform.isMobile) {
       this.fs = require('node:fs');
       this.os = require('node:os');
       this.path = require('node:path');
@@ -98,18 +98,31 @@ export default class ObsidianTypstMate extends Plugin {
     // 色を設定
     this.applyBaseColor();
     // アイコンを追加
-    addIcon('typst-fill', TYPST_SVG_FILL);
-    addIcon('typst-stroke', TYPST_SVG_STROKE);
+    if (!Platform.isMobile) {
+      addIcon('typst-fill', TYPST_SVG_FILL);
+      addIcon('typst-stroke', TYPST_SVG_STROKE);
+    }
     // マニフェストの読み込みと Wasm のパスを設定
-    const manifestPath = `${this.pluginDirNPath}/manifest.json`;
-    const version = JSON.parse(await adapter.read(manifestPath)).version;
+    let version = this.manifest?.version;
+    if (!version) {
+      const manifestPath = `${this.pluginDirNPath}/manifest.json`;
+      version = JSON.parse(await adapter.read(manifestPath)).version;
+    }
     this.wasmPath = `${this.pluginDirNPath}/typst-${version}.wasm`;
 
     // 必要なディレクトリの作成
     await this.tryCreateDirs();
 
     // Wasm の準備
-    if (!(await adapter.exists(this.wasmPath))) await this.downloadWasm(version);
+    if (!(await adapter.exists(this.wasmPath))) {
+      try {
+        await this.downloadWasm(version);
+      } catch (err) {
+        console.error('TypstMate: failed to download wasm', err);
+        new Notice(t('notices.initFailed'));
+        return;
+      }
+    }
     // MathJax を読み込む
     await this.prepareMathJax();
     // TypstManager を設定する
@@ -117,31 +130,39 @@ export default class ObsidianTypstMate extends Plugin {
     // EditorHelper を設定する
     this.editorHelper = new EditorHelper(this);
 
-    this.registerView(TypstToolsView.viewtype, (leaf) => new TypstToolsView(leaf, this));
-    this.registerView(TypstTextView.viewtype, (leaf) => new TypstTextView(leaf, this));
-    this.registerView(TypstPreviewView.viewtype, (leaf) => new TypstPreviewView(leaf, this));
+    if (!Platform.isMobile) {
+      this.registerView(TypstToolsView.viewtype, (leaf) => new TypstToolsView(leaf, this));
+      this.registerView(TypstTextView.viewtype, (leaf) => new TypstTextView(leaf, this));
+      this.registerView(TypstPreviewView.viewtype, (leaf) => new TypstPreviewView(leaf, this));
+    }
 
     // ? Obsidian の起動時間を短縮するため onLayoutReady を使用
     this.app.workspace.onLayoutReady(() => {
-      // 他のプラグインとの連携
-      this.connectOtherPlugins();
+      if (!Platform.isMobile) {
+        // 他のプラグインとの連携
+        this.connectOtherPlugins();
+      }
 
       // 設定タブを登録
       this.addSettingTab(new SettingTab(this.app, this));
 
-      // View を登録
-      this.registerExtensions(['typ'], TypstTextView.viewtype);
-      if (
-        this.settings.openTypstToolsOnStartup &&
-        this.app.workspace.getLeavesOfType(TypstToolsView.viewtype).length === 0
-      )
-        this.activateLeaf();
+      if (!Platform.isMobile) {
+        // View を登録
+        this.registerExtensions(['typ'], TypstTextView.viewtype);
+        if (
+          this.settings.openTypstToolsOnStartup &&
+          this.app.workspace.getLeavesOfType(TypstToolsView.viewtype).length === 0
+        )
+          this.activateLeaf();
+      }
 
       // コマンドを登録する
       this.addCommands();
 
-      // LaTeX 変換ボタン
-      this.updateRibbonIcon();
+      if (!Platform.isMobile) {
+        // LaTeX 変換ボタン
+        this.updateRibbonIcon();
+      }
 
       // 監視を登録する
       this.registerListeners();
@@ -152,10 +173,13 @@ export default class ObsidianTypstMate extends Plugin {
         if (cache) this.typstManager.syncFileCache(cache);
       }
 
-      if (this.settings.preRenderOnStartup)
+      if (Platform.isMobile) {
+        this.typstManager.whenReady().then(() => void this.typstManager.refreshUnrenderedViews());
+      } else if (this.settings.preRenderOnStartup) {
         this.typstManager.whenReady().then(() => {
           window.setTimeout(() => void this.editorHelper?.precompileActiveNote(), 800);
         });
+      }
 
       // Style Settings に登録
       app.workspace.trigger('parse-style-settings');
@@ -165,14 +189,15 @@ export default class ObsidianTypstMate extends Plugin {
   }
 
   private setPaths() {
-    this.baseDirPath = Platform.isDesktopApp ? this.app.vault.adapter.basePath : '';
+    const isDesktop = Platform.isDesktopApp && !Platform.isMobile;
+    this.baseDirPath = isDesktop ? this.app.vault.adapter.basePath : '';
     this.pluginDirNPath = `${this.app.vault.configDir}/plugins/${this.pluginId}`; // .obsidian/plugins/typst-mate
     this.fontsDirNPath = `${this.pluginDirNPath}/fonts`;
     this.cachesDirNPath = `${this.pluginDirNPath}/caches`;
     this.packagesDirNPath = `${this.pluginDirNPath}/packages`;
 
     this.localPackagesDirPaths = [this.packagesDirNPath];
-    if (!Platform.isDesktopApp) return; // ? iOS/iPadOS でも Platform.isMacOS が true になる
+    if (!isDesktop || !this.os || !this.path) return; // ? iOS/iPadOS でも Platform.isMacOS が true になる
     switch (true) {
       case Platform.isWin: {
         const localAppData = process.env.LOCALAPPDATA ?? this.path!.join(this.os!.homedir(), 'AppData', 'Local');
@@ -224,7 +249,7 @@ export default class ObsidianTypstMate extends Plugin {
     const oldWasms = (await this.app.vault.adapter.list(this.pluginDirNPath)).files.filter((file) =>
       file.endsWith('.wasm'),
     );
-    oldWasms.forEach(this.app.vault.adapter.remove.bind(this.app.vault.adapter));
+    await Promise.allSettled(oldWasms.map((file) => this.app.vault.adapter.remove(file)));
 
     // 最新の Wasm がある URL を取得する
     const releaseUrl = `https://api.github.com/repos/xyls184/obsidian-typst-mate/releases/tags/${version}`;
@@ -233,36 +258,32 @@ export default class ObsidianTypstMate extends Plugin {
     const asset = releaseData.assets.find((asset) => asset.name === `typst-${version}.wasm`);
     if (!asset) throw new Error(`Could not find ${this.wasmPath} in release assets`);
 
-    // Wasm をダウンロードする (chunked with range headers to prevent memory explosion)
+    // Wasm をダウンロードする (sequential chunks to keep peak memory low on mobile)
     const totalSize = asset.size;
     const CHUNK_SIZE = 5 * 1024 * 1024;
-    const chunkCount = Math.ceil(totalSize / CHUNK_SIZE);
-    const ranges: [number, number][] = [];
-
-    for (let i = 0; i < chunkCount; i++) {
-      const start = i * CHUNK_SIZE;
-      const end = Math.min(start + CHUNK_SIZE - 1, totalSize - 1);
-      ranges.push([start, end]);
-    }
-
-    const chunkPromises = ranges.map(async ([start, end]) => {
-      const response = await requestUrl({
-        url: asset.url,
-        headers: {
-          Accept: 'application/octet-stream',
-          Range: `bytes=${start}-${end}`,
-        },
-      });
-      return { start, data: new Uint8Array(response.arrayBuffer) };
-    });
-
-    const chunks = await Promise.all(chunkPromises);
-
     const totalBuffer = new Uint8Array(totalSize);
-    chunks.sort((a, b) => a.start - b.start);
-    for (const chunk of chunks) {
-      totalBuffer.set(chunk.data, chunk.start);
+
+    for (let start = 0; start < totalSize; start += CHUNK_SIZE) {
+      const end = Math.min(start + CHUNK_SIZE - 1, totalSize - 1);
+      const fetchChunk = () =>
+        requestUrl({
+          url: asset.url,
+          headers: {
+            Accept: 'application/octet-stream',
+            Range: `bytes=${start}-${end}`,
+          },
+        });
+
+      const response = await fetchChunk().catch(() => fetchChunk());
+
+      const data = new Uint8Array(response.arrayBuffer);
+      if (response.status === 200 && data.byteLength === totalSize) {
+        totalBuffer.set(data, 0);
+        break;
+      }
+      totalBuffer.set(data.subarray(0, Math.min(data.byteLength, totalSize - start)), start);
     }
+
     await this.app.vault.adapter.writeBinary(this.wasmPath, totalBuffer.buffer);
 
     new Notice(t('notices.wasmDownloaded'));
@@ -310,6 +331,17 @@ export default class ObsidianTypstMate extends Plugin {
 
   private addCommands() {
     this.addCommand({
+      id: 'refresh-all-formulas',
+      name: t('commands.refreshAllFormulas'),
+      callback: async () => {
+        await this.typstManager.refreshAll();
+        new Notice(t('notices.formulasRefreshed'));
+      },
+    });
+
+    if (Platform.isMobile) return;
+
+    this.addCommand({
       id: 'tools-open',
       name: t('commands.openTypstTools'),
       callback: async () => {
@@ -348,15 +380,6 @@ export default class ObsidianTypstMate extends Plugin {
     });
 
     this.addCommand({
-      id: 'refresh-all-formulas',
-      name: t('commands.refreshAllFormulas'),
-      callback: async () => {
-        await this.typstManager.refreshAll();
-        new Notice(t('notices.formulasRefreshed'));
-      },
-    });
-
-    this.addCommand({
       id: 'reload tag files',
       name: t('commands.reloadTagFiles'),
       editorCallback: async () => {
@@ -380,6 +403,41 @@ export default class ObsidianTypstMate extends Plugin {
   }
 
   private registerListeners() {
+    const refresh = debounce(
+      () => {
+        const svgs = document.querySelectorAll('typstmate-svg') as NodeListOf<TypstSVGElement> | undefined;
+        if (!svgs) return;
+        for (const svg of svgs) if (svg.processor.fitToNoteWidth) svg.render();
+      },
+      100,
+      true,
+    );
+
+    if (Platform.isMobile) {
+      this.listeners.push(
+        this.app.vault.on('modify', (file) => {
+          if (file instanceof TFile && file.extension === 'md') this.typstManager.scheduleFileRefresh(file);
+        }),
+        this.app.workspace.on('css-change', () => this.applyBaseColor()),
+        this.app.metadataCache.on('changed', (file) => {
+          const activeFile = this.app.workspace.getActiveFile();
+          if (!activeFile || file.path !== activeFile.path) return;
+          const cache = this.app.metadataCache.getCache(file.path);
+          if (!cache) return;
+          if (this.typstManager.syncFileCache(cache)) this.typstManager.refreshView();
+        }),
+        this.app.workspace.on('active-leaf-change', (leaf) => {
+          if (leaf?.view.getViewType() !== 'markdown') return;
+          const path = (leaf?.view as MarkdownView).file?.path;
+          if (!path) return;
+          const cache = this.app.metadataCache.getCache(path);
+          if (cache) this.typstManager.syncFileCache(cache);
+        }),
+        this.app.workspace.on('resize', refresh),
+      );
+      return;
+    }
+
     const applyBaseColor = this.applyBaseColor.bind(this);
     let theme = this.app.vault.config.theme;
     Object.defineProperty(this.app.vault.config, 'theme', {
@@ -393,16 +451,6 @@ export default class ObsidianTypstMate extends Plugin {
         setTimeout(applyBaseColor);
       },
     });
-
-    const refresh = debounce(
-      () => {
-        const svgs = document.querySelectorAll('typstmate-svg') as NodeListOf<TypstSVGElement> | undefined;
-        if (!svgs) return;
-        for (const svg of svgs) if (svg.processor.fitToNoteWidth) svg.render();
-      },
-      100,
-      true,
-    );
 
     this.listeners.push(
       this.app.vault.on('modify', (file) => {
@@ -544,7 +592,9 @@ export default class ObsidianTypstMate extends Plugin {
   }
 
   async init() {
+    await Promise.resolve(this.typst?.dispose?.()).catch(() => {});
     this.worker?.terminate();
+    this.worker = undefined;
 
     const { fs, path, baseDirPath, packagesDirNPath, cachesDirNPath } = this;
     const adapter = this.app.vault.adapter;
@@ -597,13 +647,16 @@ export default class ObsidianTypstMate extends Plugin {
       },
     };
 
-    if (this.settings.enableBackgroundRendering) {
+    const isDesktop = Platform.isDesktopApp && !Platform.isMobile && Boolean(this.fs && this.path);
+    const useWorker = isDesktop && this.settings.enableBackgroundRendering;
+    if (useWorker) {
       this.worker = new TypstWorker();
       const api = wrap<typeof $>(this.worker);
-      this.typst = await new api(this.localPackagesDirPaths, this.baseDirPath, Platform.isDesktopApp);
+      this.typst = await new api(this.localPackagesDirPaths, this.baseDirPath, isDesktop);
       await this.typst.setMain(proxy(main));
     } else {
-      this.typst = new Typst(this.localPackagesDirPaths, this.baseDirPath, Platform.isDesktopApp);
+      this.worker = undefined;
+      this.typst = new Typst(this.localPackagesDirPaths, this.baseDirPath, isDesktop);
       this.typst.setMain(main);
     }
 
@@ -637,11 +690,15 @@ export default class ObsidianTypstMate extends Plugin {
 
     this.typstManager?.dispose();
 
-    // Worker を終了
+    // Worker / Typst インスタンスを終了
+    await Promise.resolve(this.typst?.dispose?.()).catch(() => {});
     this.worker?.terminate();
+    this.worker = undefined;
 
     // MathJax のオーバーライドを解除
-    if (window.MathJax !== undefined) window.MathJax.tex2chtml = this.originalTex2chtml;
+    if (window.MathJax !== undefined && this.originalTex2chtml) {
+      window.MathJax.tex2chtml = this.originalTex2chtml;
+    }
 
     // MarkdownCodeBlockProcessor のオーバーライドは自動で解除
 

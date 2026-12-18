@@ -11,7 +11,7 @@ import {
 } from '@codemirror/view';
 import { editorLivePreviewField } from 'obsidian';
 
-import { RELAXED_INLINE_MATH } from '@/constants';
+import { findRelaxedInlineMath } from '@/constants';
 import { ctxToNDir } from '@/libs/typst';
 import type ObsidianTypstMate from '@/main';
 import { helperFacet } from '../../shared/extensions/Helper';
@@ -103,13 +103,9 @@ function buildDecorations(view: EditorView): DecorationSet {
       const end = Math.min(line.to, visible.to);
       const text = view.state.sliceDoc(line.from, end);
 
-      RELAXED_INLINE_MATH.lastIndex = 0;
-      for (let match = RELAXED_INLINE_MATH.exec(text); match; match = RELAXED_INLINE_MATH.exec(text)) {
-        const code = match[1];
-        if (code === undefined) continue;
-
+      for (const match of findRelaxedInlineMath(text)) {
         const from = line.from + match.index;
-        const to = from + match[0].length;
+        const to = from + match.length;
 
         if (overlaps(excluded, from, to) || view.state.selection.ranges.some((s) => s.from <= to && from <= s.to))
           continue;
@@ -118,7 +114,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           from,
           to,
           Decoration.replace({
-            widget: new RelaxedInlineMathWidget(helper.plugin, code, ndir, npath, from, view),
+            widget: new RelaxedInlineMathWidget(helper.plugin, match.code, ndir, npath, from, view),
           }),
         );
       }

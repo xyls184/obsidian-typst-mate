@@ -1,7 +1,7 @@
 import { ensureSyntaxTree } from '@codemirror/language';
 import { Prec } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
-import { MarkdownView, Notice } from 'obsidian';
+import { MarkdownView, Notice, Platform } from 'obsidian';
 
 import { t } from '@/i18n';
 import { RenderingEngine } from '@/libs/processor';
@@ -9,6 +9,8 @@ import { ctxToNDir } from '@/libs/typst';
 import type ObsidianTypstMate from '@/main';
 import { buildExtension as buildSharedExtensions } from './markdown/build';
 import { collectRegions, parseRegion } from './markdown/extensions/MarkdownCore';
+import { relaxedInlineMathExtension } from './markdown/extensions/RelaxedInlineMath';
+import { helperFacet } from './shared/extensions/Helper';
 import { getActiveRegion } from './shared/utils/core';
 
 import './shared/css';
@@ -25,7 +27,11 @@ export class EditorHelper {
     );
 
     // 拡張機能をセット
-    this.plugin.registerEditorExtension([Prec.high([...buildSharedExtensions(this)])]);
+    if (Platform.isMobile) {
+      this.plugin.registerEditorExtension([Prec.high([helperFacet.of(this), relaxedInlineMathExtension])]);
+    } else {
+      this.plugin.registerEditorExtension([Prec.high([...buildSharedExtensions(this)])]);
+    }
   }
 
   /* utils

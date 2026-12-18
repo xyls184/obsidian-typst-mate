@@ -1,7 +1,7 @@
 import { history, historyKeymap, indentWithTab, standardKeymap } from '@codemirror/commands';
 import { EditorState } from '@codemirror/state';
 import { EditorView, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
-import { debounce, Setting } from 'obsidian';
+import { debounce, Platform, Setting } from 'obsidian';
 
 import { helperFacet } from '@/editor/shared/extensions/Helper';
 import { pairHighlightExtension } from '@/editor/shared/extensions/PairHighlight';
@@ -37,42 +37,52 @@ export function addProcessorTab(
     true,
   );
 
-  const startState = EditorState.create({
-    doc: plugin.settings.preamble,
-    extensions: [
-      EditorState.tabSize.of(2),
-      helperFacet.of(plugin.editorHelper),
-      typstTextCore,
-      pairHighlightExtension,
-      typstSyntaxHighlighting(),
-      lineNumbers(),
-      highlightActiveLineGutter(),
-      typstTextViewTheme,
-      history(),
-      keymap.of([...historyKeymap, ...standardKeymap, indentWithTab]),
-      EditorView.lineWrapping,
-      plugin.settings.useObsidianTheme ? obsidianTheme : typstTheme,
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged) savePreamble(update.state.doc.toString());
-      }),
-    ],
-  });
-
   const editorEl = containerEl.createDiv('typstmate-processor-format-editor');
-  const placeholder = editorEl.createEl('pre', {
-    text: plugin.settings.preamble || ' ',
-    cls: 'typstmate-processor-format-placeholder typstmate-preamble',
-    title: t('settings.processor.formatPlaceholder'),
-  });
-
-  placeholder.addEventListener('click', () => {
-    placeholder.remove();
-    const view = new EditorView({
-      parent: editorEl,
-      state: startState,
+  if (Platform.isMobile) {
+    const textarea = editorEl.createEl('textarea', {
+      text: plugin.settings.preamble,
+      cls: 'typstmate-form-control typstmate-preamble',
+      attr: { rows: '6' },
     });
-    view.focus();
-  });
+    textarea.value = plugin.settings.preamble;
+    textarea.addEventListener('input', () => savePreamble(textarea.value));
+  } else {
+    const startState = EditorState.create({
+      doc: plugin.settings.preamble,
+      extensions: [
+        EditorState.tabSize.of(2),
+        helperFacet.of(plugin.editorHelper),
+        typstTextCore,
+        pairHighlightExtension,
+        typstSyntaxHighlighting(),
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        typstTextViewTheme,
+        history(),
+        keymap.of([...historyKeymap, ...standardKeymap, indentWithTab]),
+        EditorView.lineWrapping,
+        plugin.settings.useObsidianTheme ? obsidianTheme : typstTheme,
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) savePreamble(update.state.doc.toString());
+        }),
+      ],
+    });
+
+    const placeholder = editorEl.createEl('pre', {
+      text: plugin.settings.preamble || ' ',
+      cls: 'typstmate-processor-format-placeholder typstmate-preamble',
+      title: t('settings.processor.formatPlaceholder'),
+    });
+
+    placeholder.addEventListener('click', () => {
+      placeholder.remove();
+      const view = new EditorView({
+        parent: editorEl,
+        state: startState,
+      });
+      view.focus();
+    });
+  }
 
   addPreview(plugin, containerEl, activeTab === 'excalidraw' ? 'inline' : activeTab);
 

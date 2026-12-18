@@ -1,4 +1,4 @@
-import { Notice, Setting } from 'obsidian';
+import { Notice, Platform, Setting } from 'obsidian';
 
 import { DEFAULT_SETTINGS } from '@/data/settings';
 import { t, tFragment } from '@/i18n';
@@ -7,17 +7,19 @@ import type ObsidianTypstMate from '@/main';
 import './renderer.css';
 
 export function addRendererTab(plugin: ObsidianTypstMate, containerEl: HTMLElement) {
-  new Setting(containerEl)
-    .setName(t('settings.renderer.enableBackgroundRendering'))
-    .setDesc(t('settings.renderer.enableBackgroundRenderingDesc'))
-    .addToggle((toggle) => {
-      toggle.setValue(plugin.settings.enableBackgroundRendering);
-      toggle.onChange((value) => {
-        plugin.settings.enableBackgroundRendering = value;
-        plugin.saveSettings();
-        plugin.reload(true);
+  if (!Platform.isMobile) {
+    new Setting(containerEl)
+      .setName(t('settings.renderer.enableBackgroundRendering'))
+      .setDesc(t('settings.renderer.enableBackgroundRenderingDesc'))
+      .addToggle((toggle) => {
+        toggle.setValue(plugin.settings.enableBackgroundRendering);
+        toggle.onChange((value) => {
+          plugin.settings.enableBackgroundRendering = value;
+          plugin.saveSettings();
+          plugin.reload(true);
+        });
       });
-    });
+  }
 
   new Setting(containerEl)
     .setName(t('settings.renderer.liveReload'))
@@ -40,27 +42,29 @@ export function addRendererTab(plugin: ObsidianTypstMate, containerEl: HTMLEleme
       });
     });
 
-  new Setting(containerEl)
-    .setName(t('settings.renderer.preRenderOnStartup'))
-    .setDesc(t('settings.renderer.preRenderOnStartupDesc'))
-    .addToggle((toggle) => {
-      toggle.setValue(plugin.settings.preRenderOnStartup);
-      toggle.onChange((value) => {
-        plugin.settings.preRenderOnStartup = value;
-        plugin.saveSettings();
+  if (!Platform.isMobile) {
+    new Setting(containerEl)
+      .setName(t('settings.renderer.preRenderOnStartup'))
+      .setDesc(t('settings.renderer.preRenderOnStartupDesc'))
+      .addToggle((toggle) => {
+        toggle.setValue(plugin.settings.preRenderOnStartup);
+        toggle.onChange((value) => {
+          plugin.settings.preRenderOnStartup = value;
+          plugin.saveSettings();
+        });
       });
-    });
 
-  new Setting(containerEl)
-    .setName(t('settings.renderer.patchPdfExport'))
-    .setDesc(t('settings.renderer.patchPdfExportDesc'))
-    .addToggle((toggle) => {
-      toggle.setValue(plugin.settings.patchPDFExport ?? DEFAULT_SETTINGS.patchPDFExport!);
-      toggle.onChange((value) => {
-        plugin.settings.patchPDFExport = value;
-        plugin.saveSettings();
+    new Setting(containerEl)
+      .setName(t('settings.renderer.patchPdfExport'))
+      .setDesc(t('settings.renderer.patchPdfExportDesc'))
+      .addToggle((toggle) => {
+        toggle.setValue(plugin.settings.patchPDFExport ?? DEFAULT_SETTINGS.patchPDFExport!);
+        toggle.onChange((value) => {
+          plugin.settings.patchPDFExport = value;
+          plugin.saveSettings();
+        });
       });
-    });
+  }
 
   new Setting(containerEl)
     .setName(t('settings.renderer.useThemeTextColor'))

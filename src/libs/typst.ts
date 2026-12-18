@@ -1,6 +1,13 @@
-import { type CachedMetadata, getAllTags, MarkdownView, Notice, type TFile } from 'obsidian';
+import { transfer } from 'comlink';
+import { type CachedMetadata, getAllTags, MarkdownView, Notice, Platform, requestUrl, type TFile } from 'obsidian';
+import pako from 'pako';
+import untar from 'untar-sync';
 
-import { DEFAULT_FONT_SIZE, RELAXED_INLINE_MATH } from '@/constants';
+import { DEFAULT_FONT_SIZE, findRelaxedInlineMath } from '@/constants';
+import { extractPreviewPackages } from '@/utils/previewPackages';
+
+export { extractPreviewPackages };
+
 import { DEFAULT_SETTINGS, type Settings } from '@/data/settings';
 import { getActiveRegion } from '@/editor/shared/utils/core';
 import { t } from '@/i18n';
@@ -19,7 +26,17 @@ import './typst.css';
 const re = /\n([ \t]*> )/g;
 
 /** Upper bound for cached SVG results (~10 KB each). */
-const SVG_CACHE_LIMIT = 512;
+const getSvgCacheLimit = () => (Platform.isMobile ? 256 : 512);
+
+interface MobileRenderTask {
+  code: string;
+  ndir: string;
+  kind: string;
+  key: string;
+  epoch: number;
+  resolve: (result: SVGResult) => void;
+  reject: (err: unknown) => void;
+}
 
 export default class TypstManager {
   plugin: ObsidianTypstMate;
@@ -41,6 +58,11 @@ export default class TypstManager {
   private svgEpoch = 0;
   private readyResolvers: (() => void)[] = [];
   private fileRefreshTimers = new Map<string, number>();
+  private loadedPackages = new Set<string>();
+  private pendingPackageDownloads = new Map<string, Promise<boolean>>();
+  private mobileRenderQueue: MobileRenderTask[] = [];
+  private mobileRenderRafId: number | null = null;
+  private mobileRenderTimerId: number | null = null;
 
   constructor(plugin: ObsidianTypstMate) {
     this.plugin = plugin;
@@ -77,6 +99,16 @@ export default class TypstManager {
     const pending = this.pendingSvg.get(key);
     if (pending) return pending;
 
+    if (!this.plugin.worker && Platform.isMobile) {
+      const epoch = this.svgEpoch;
+      const request = new Promise<SVGResult>((resolve, reject) => {
+        this.mobileRenderQueue.push({ code, ndir, kind, key, epoch, resolve, reject });
+        this.scheduleMobileRender();
+      });
+      this.pendingSvg.set(key, request);
+      return request;
+    }
+
     const result = this.plugin.typst.svg(code, ndir, kind, '');
     if (!(result instanceof Promise)) return this.storeSvg(key, result);
 
@@ -98,10 +130,66 @@ export default class TypstManager {
     return request;
   }
 
+  private scheduleMobileRender() {
+    if (this.mobileRenderRafId !== null || this.mobileRenderTimerId !== null) return;
+
+    const run = () => {
+      this.mobileRenderRafId = null;
+      this.mobileRenderTimerId = null;
+      void this.drainMobileRenderQueue();
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      this.mobileRenderRafId = requestAnimationFrame(run);
+    } else {
+      this.mobileRenderTimerId = window.setTimeout(run, 0);
+    }
+  }
+
+  private async drainMobileRenderQueue() {
+    const budgetMs = 12;
+    const start = performance.now();
+
+    while (this.mobileRenderQueue.length > 0) {
+      const task = this.mobileRenderQueue.shift()!;
+      try {
+        const value = await this.compileSvgWithPackageRetry(task.code, task.ndir, task.kind);
+        if (task.epoch === this.svgEpoch) {
+          this.pendingSvg.delete(task.key);
+          this.storeSvg(task.key, value);
+        }
+        task.resolve(value);
+      } catch (err) {
+        if (task.epoch === this.svgEpoch) this.pendingSvg.delete(task.key);
+        task.reject(err);
+      }
+
+      if (performance.now() - start >= budgetMs) break;
+    }
+
+    if (this.mobileRenderQueue.length > 0) this.scheduleMobileRender();
+  }
+
+  private async compileSvgWithPackageRetry(code: string, ndir: string, kind: string): Promise<SVGResult> {
+    try {
+      return await this.plugin.typst.svg(code, ndir, kind, '');
+    } catch (err) {
+      const missing = extractPreviewPackages(code).filter(
+        (spec) => !this.loadedPackages.has(`${spec.namespace}/${spec.name}/${spec.version}`),
+      );
+      if (missing.length > 0 && (await this.ensurePreviewPackages(missing))) {
+        return await this.plugin.typst.svg(code, ndir, kind, '');
+      }
+      throw err;
+    }
+  }
+
   private storeSvg(key: string, result: SVGResult): SVGResult {
-    if (this.svgCache.size >= SVG_CACHE_LIMIT) {
+    const limit = getSvgCacheLimit();
+    while (this.svgCache.size >= limit) {
       const oldest = this.svgCache.keys().next().value;
-      if (oldest !== undefined) this.svgCache.delete(oldest);
+      if (oldest === undefined) break;
+      this.svgCache.delete(oldest);
     }
     this.svgCache.set(key, result);
     return result;
@@ -110,14 +198,23 @@ export default class TypstManager {
   dispose() {
     for (const timer of this.fileRefreshTimers.values()) window.clearTimeout(timer);
     this.fileRefreshTimers.clear();
+    if (this.mobileRenderRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.mobileRenderRafId);
+      this.mobileRenderRafId = null;
+    }
+    if (this.mobileRenderTimerId !== null) {
+      window.clearTimeout(this.mobileRenderTimerId);
+      this.mobileRenderTimerId = null;
+    }
+    this.mobileRenderQueue.length = 0;
   }
 
   whenReady(): Promise<void> {
     if (this.ready) return Promise.resolve();
 
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.readyResolvers.push(resolve);
-    return promise;
+    return new Promise<void>((resolve) => {
+      this.readyResolvers.push(resolve);
+    });
   }
 
   private markReady() {
@@ -127,17 +224,29 @@ export default class TypstManager {
 
   async init() {
     this.clearSvgCache();
+    this.loadedPackages.clear();
     this.ready = false;
     this.plugin.updateCrashStatus(true);
     this.updateNoteWidth();
 
-    await this.plugin.typst.init(
-      await this.plugin.app.vault.adapter.readBinary(this.plugin.wasmPath),
-      this.plugin.app.vault.config.baseFontSize ?? DEFAULT_FONT_SIZE,
-      this.plugin.settings.offset,
-    );
+    const baseFontSize = this.plugin.app.vault.config?.baseFontSize ?? DEFAULT_FONT_SIZE;
+    if (!this.plugin.worker) {
+      const resourceUrl = this.plugin.app.vault.adapter.getResourcePath(this.plugin.wasmPath);
+      try {
+        await this.plugin.typst.init(resourceUrl, baseFontSize, this.plugin.settings.offset);
+      } catch {
+        const wasm = await this.plugin.app.vault.adapter.readBinary(this.plugin.wasmPath);
+        await this.plugin.typst.init(wasm, baseFontSize, this.plugin.settings.offset);
+      }
+    } else {
+      const wasm = await this.plugin.app.vault.adapter.readBinary(this.plugin.wasmPath);
+      await this.plugin.typst.init(transfer(wasm, [wasm]), baseFontSize, this.plugin.settings.offset);
+    }
 
-    const fontPaths = (await this.plugin.app.vault.adapter.list(this.plugin.fontsDirNPath)).files.filter(
+    const fontListing = await this.plugin.app.vault.adapter
+      .list(this.plugin.fontsDirNPath)
+      .catch(() => ({ files: [] as string[], folders: [] as string[] }));
+    const fontPaths = fontListing.files.filter(
       (file) =>
         file.endsWith('.font') ||
         file.endsWith('.otf') ||
@@ -161,13 +270,18 @@ export default class TypstManager {
     // キャッシュ
     const sources: Map<string, Uint8Array> = new Map();
     if (!this.plugin.settings.disablePackageCache) {
-      const cachePaths = (await this.plugin.app.vault.adapter.list(this.plugin.cachesDirNPath)).files.filter((file) =>
-        file.endsWith('.cache'),
-      );
+      const cacheListing = await this.plugin.app.vault.adapter
+        .list(this.plugin.cachesDirNPath)
+        .catch(() => ({ files: [] as string[], folders: [] as string[] }));
+      const cachePaths = cacheListing.files.filter((file) => file.endsWith('.cache'));
       for (const cachePath of cachePaths) {
         try {
           const cacheMap = unzip(await this.plugin.app.vault.adapter.readBinary(cachePath));
-          for (const [path, data] of cacheMap) sources.set(`@${path}`, new Uint8Array(data!));
+          for (const [path, data] of cacheMap) {
+            sources.set(`@${path}`, new Uint8Array(data!));
+            const parts = path.split('/');
+            if (parts.length >= 3) this.loadedPackages.add(`${parts[0]}/${parts[1]}/${parts[2]}`);
+          }
         } catch {
           new Notice(t('notices.failedToLoadCache', { name: cachePath.split('/').pop() ?? cachePath }));
         }
@@ -175,6 +289,11 @@ export default class TypstManager {
     }
 
     const files = await this.collectTagFiles();
+    const preambleSpecs = [
+      ...extractPreviewPackages(this.plugin.settings.preamble),
+      ...Array.from(files.values()).flatMap((content) => extractPreviewPackages(content)),
+    ];
+    await this.ensurePreviewPackages(preambleSpecs, sources);
 
     if (this.plugin.settings.skipPreparationWaiting) {
       const result = this.plugin.typst.store({
@@ -188,22 +307,13 @@ export default class TypstManager {
           await this.prepareCjkFont();
           this.markReady();
           this.plugin.updateCrashStatus(false);
-
-          const waitingElements = document.querySelectorAll('.typstmate-waiting');
-          for (const el of waitingElements) {
-            const content = el.textContent!;
-
-            const file = this.plugin.app.workspace.getActiveFile();
-            const ndir = file?.parent ? ctxToNDir(file.path) : '/';
-            const npath = file?.path;
-
-            el.empty();
-            this.render(content, el, el.getAttribute('kind')!, ndir, npath);
-          }
+          this.renderWaitingElements();
         });
       } else {
+        await this.prepareCjkFont();
         this.markReady();
         this.plugin.updateCrashStatus(false);
+        this.renderWaitingElements();
       }
     } else {
       await this.plugin.typst.store({ fonts, sources, files });
@@ -212,6 +322,24 @@ export default class TypstManager {
 
       this.markReady();
       this.plugin.updateCrashStatus(false);
+      this.renderWaitingElements();
+    }
+  }
+
+  private renderWaitingElements() {
+    const waitingElements = document.querySelectorAll('.typstmate-waiting');
+    for (const el of waitingElements) {
+      const content = el.textContent ?? '';
+      const kind = el.getAttribute('kind');
+      if (!kind) continue;
+
+      const file = this.plugin.app.workspace.getActiveFile();
+      const ndir = file?.parent ? ctxToNDir(file.path) : '/';
+      const npath = file?.path;
+
+      el.classList.remove('typstmate-waiting');
+      el.empty();
+      this.render(content, el, kind, ndir, npath);
     }
   }
 
@@ -395,29 +523,21 @@ export default class TypstManager {
     const ndir = ctxToNDir(sourcePath);
     for (const node of textNodes) {
       const text = node.nodeValue!;
-      RELAXED_INLINE_MATH.lastIndex = 0;
-
-      let match = RELAXED_INLINE_MATH.exec(text);
-      if (!match) continue;
+      const matches = findRelaxedInlineMath(text);
+      if (matches.length === 0) continue;
 
       const fragment = document.createDocumentFragment();
       let lastIndex = 0;
 
-      while (match) {
+      for (const match of matches) {
         fragment.append(text.slice(lastIndex, match.index));
 
-        const code = match[1];
-        if (code !== undefined) {
-          const container = document.createElement('span');
-          container.className = 'typstmate-relaxed-inline-math';
-          this.render(code, container, 'inline', ndir, sourcePath);
-          fragment.append(container);
-        } else {
-          fragment.append(match[0]);
-        }
+        const container = document.createElement('span');
+        container.className = 'typstmate-relaxed-inline-math';
+        this.render(match.code, container, 'inline', ndir, sourcePath);
+        fragment.append(container);
 
-        lastIndex = match.index + match[0].length;
-        match = RELAXED_INLINE_MATH.exec(text);
+        lastIndex = match.index + match.length;
       }
 
       fragment.append(text.slice(lastIndex));
@@ -509,6 +629,7 @@ export default class TypstManager {
   }
 
   private isReuseablePlaceholder(containerEl: Element, kind: string, code: string): boolean {
+    if (Platform.isMobile) return this.beforeSource === code;
     if (this.beforeSource === code || containerEl.classList.contains('typstmate-codeblockpreview')) return true;
     const view = this.plugin.app.workspace.getActiveViewOfType(MarkdownView);
     const cm = view?.editor?.cm;
@@ -527,6 +648,115 @@ export default class TypstManager {
     return this.svg(formatted, ndir, kind);
   }
 
+  async ensurePreviewPackages(specs: PackageSpec[], targetSources?: Map<string, Uint8Array>): Promise<boolean> {
+    if (specs.length === 0) return false;
+    let loadedAny = false;
+    for (const spec of specs) {
+      if (await this.ensurePreviewPackage(spec, targetSources)) loadedAny = true;
+    }
+    return loadedAny;
+  }
+
+  private async ensurePreviewPackage(spec: PackageSpec, targetSources?: Map<string, Uint8Array>): Promise<boolean> {
+    const key = `${spec.namespace}/${spec.name}/${spec.version}`;
+    if (this.loadedPackages.has(key)) return true;
+
+    const existing = this.pendingPackageDownloads.get(key);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        const pkgMap = new Map<string, Uint8Array>();
+        const pkgDir = `${this.plugin.packagesDirNPath}/${spec.namespace}/${spec.name}/${spec.version}`;
+        const cacheFile = `${this.plugin.cachesDirNPath}/${spec.namespace}_${spec.name}_${spec.version}.cache`;
+        const adapter = this.plugin.app.vault.adapter;
+
+        if (!this.plugin.settings.disablePackageCache && (await adapter.exists(cacheFile))) {
+          try {
+            const cacheMap = unzip(await adapter.readBinary(cacheFile));
+            for (const [p, data] of cacheMap) {
+              if (data) pkgMap.set(p, new Uint8Array(data));
+            }
+          } catch {}
+        }
+
+        if (pkgMap.size === 0 && (await adapter.exists(pkgDir))) {
+          try {
+            await this.collectFiles(`${this.plugin.packagesDirNPath}/`, pkgDir, pkgMap);
+          } catch {}
+        }
+
+        if (pkgMap.size === 0) {
+          const url = `https://packages.typst.org/preview/${spec.name}-${spec.version}.tar.gz`;
+          const response = await requestUrl({ url });
+          if (response.status >= 400) return false;
+
+          const tarArr = pako.ungzip(new Uint8Array(response.arrayBuffer)).buffer;
+          const files = untar(tarArr) as {
+            name: string;
+            buffer: ArrayBuffer;
+            type: string;
+            linkname?: string;
+          }[];
+
+          for (const f of files) {
+            if (f.type === '0') {
+              pkgMap.set(`${key}/${f.name}`, new Uint8Array(f.buffer));
+            }
+          }
+          for (const f of files) {
+            if (f.type === '2' && f.linkname) {
+              const target = pkgMap.get(`${key}/${f.linkname}`) ?? pkgMap.get(f.linkname);
+              pkgMap.set(`${key}/${f.name}`, target ? new Uint8Array(target) : new Uint8Array(0));
+            }
+          }
+
+          if (!this.plugin.settings.disablePackageCache && pkgMap.size > 0) {
+            await adapter.writeBinary(cacheFile, zip(pkgMap).slice().buffer).catch(() => {});
+          }
+        }
+
+        if (pkgMap.size === 0) return false;
+
+        const transitiveSpecs: PackageSpec[] = [];
+        const decoder = new TextDecoder();
+        for (const [p, data] of pkgMap) {
+          if (p.endsWith('.typ')) {
+            transitiveSpecs.push(...extractPreviewPackages(decoder.decode(data)));
+          }
+        }
+
+        if (targetSources) {
+          for (const [p, data] of pkgMap) targetSources.set(`@${p}`, data);
+        } else {
+          const atMap = new Map<string, Uint8Array>();
+          for (const [p, data] of pkgMap) atMap.set(`@${p}`, data);
+          await this.plugin.typst.store({ sources: atMap });
+          this.clearSvgCache();
+        }
+
+        this.loadedPackages.add(key);
+
+        for (const dep of transitiveSpecs) {
+          const depKey = `${dep.namespace}/${dep.name}/${dep.version}`;
+          if (!this.loadedPackages.has(depKey)) {
+            await this.ensurePreviewPackage(dep, targetSources);
+          }
+        }
+
+        return true;
+      } catch (err) {
+        console.error(`TypstMate: failed to load package ${key}`, err);
+        return false;
+      } finally {
+        this.pendingPackageDownloads.delete(key);
+      }
+    })();
+
+    this.pendingPackageDownloads.set(key, promise);
+    return promise;
+  }
+
   private async collectFiles(
     baseDirPath: string,
     dirPath: string,
@@ -538,7 +768,10 @@ export default class TypstManager {
       filePaths.map(async (filePath) => {
         try {
           const data = new Uint8Array(await this.readBinary(filePath));
-          map.set(filePath.replace(baseDirPath, ''), data);
+          const key = filePath.startsWith(baseDirPath)
+            ? filePath.slice(baseDirPath.length)
+            : filePath.replace(baseDirPath, '');
+          map.set(key.replace(/^\/+/, ''), data);
         } catch {}
       }),
     );
@@ -552,9 +785,10 @@ export default class TypstManager {
     const baseDirPaths = targetDirPaths ?? this.plugin.localPackagesDirPaths;
     for (const baseDirPath of baseDirPaths) {
       try {
+        const baseWithSlash = baseDirPath.endsWith('/') ? baseDirPath : `${baseDirPath}/`;
         await this.collectFiles(
-          baseDirPath,
-          `${packageSpec.namespace}/${packageSpec.name}/${packageSpec.version}`,
+          baseWithSlash,
+          `${baseWithSlash}${packageSpec.namespace}/${packageSpec.name}/${packageSpec.version}`,
           map,
         );
       } catch {}
@@ -571,6 +805,7 @@ export default class TypstManager {
       await this.plugin.typst.store({ sources: atMap });
       this.clearSvgCache();
     }
+    this.loadedPackages.add(`${packageSpec.namespace}/${packageSpec.name}/${packageSpec.version}`);
 
     return atMap;
   }
@@ -702,7 +937,24 @@ export default class TypstManager {
       }),
     );
 
-    if (this.plugin.settings.preRenderOnStartup) void this.plugin.editorHelper?.precompileActiveNote();
+    if (!Platform.isMobile && this.plugin.settings.preRenderOnStartup)
+      void this.plugin.editorHelper?.precompileActiveNote();
+  }
+
+  async refreshUnrenderedViews() {
+    const leaves = this.plugin.app.workspace.getLeavesOfType('markdown');
+    const hasUnrendered = leaves.some((leaf) => {
+      const view = leaf.view;
+      if (!(view instanceof MarkdownView)) return false;
+
+      const containers = view.contentEl.querySelectorAll('mjx-container, .typstmate-waiting');
+      for (const el of containers) {
+        if (!el.querySelector('typstmate-svg')) return true;
+      }
+      return false;
+    });
+
+    if (hasUnrendered) await this.refreshAll();
   }
 
   /**

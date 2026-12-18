@@ -25,11 +25,12 @@ export class SettingTab extends PluginSettingTab {
 
     const options: { id: SettingTab['activeTab']; name: string }[] = [
       { id: 'processor', name: t('settings.tabs.processor') },
-      { id: 'editor', name: t('settings.tabs.editor') },
+      ...(Platform.isMobile ? [] : [{ id: 'editor' as const, name: t('settings.tabs.editor') }]),
       { id: 'compiler', name: t('settings.tabs.compiler') },
       { id: 'renderer', name: t('settings.tabs.renderer') },
       { id: 'advanced', name: t('settings.tabs.advanced') },
     ];
+    if (Platform.isMobile && this.activeTab === 'editor') this.activeTab = 'processor';
 
     if (Platform.isMobile) {
       const selectEl = containerEl.createEl('select', { cls: 'typstmate-settings-tabs-select' });

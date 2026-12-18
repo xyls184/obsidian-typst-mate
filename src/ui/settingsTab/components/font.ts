@@ -17,7 +17,7 @@ export class FontList {
     this.plugin = plugin;
 
     // システムフォント
-    if (Platform.isDesktopApp) {
+    if (Platform.isDesktopApp && !Platform.isMobile) {
       new Setting(containerEl)
         .setName(t('settings.compiler.font.importFont'))
         .setDesc(t('settings.compiler.font.importFontDesc'))
@@ -45,7 +45,7 @@ export class FontList {
     const settings = new Setting(containerEl)
       .setName(t('settings.compiler.font.importedFonts'))
       .setDesc(t('settings.compiler.font.importedFontsDesc'));
-    if (Platform.isDesktopApp) {
+    if (Platform.isDesktopApp && !Platform.isMobile) {
       settings.addButton((button) => {
         button.setTooltip(t('settings.compiler.font.tooltips.openFolder'));
         button.setIcon('folder');

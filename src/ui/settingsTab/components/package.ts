@@ -18,7 +18,7 @@ export class PackagesList {
     this.plugin = plugin;
 
     // ローカルパッケージ
-    if (Platform.isDesktopApp) {
+    if (Platform.isDesktopApp && !Platform.isMobile) {
       new Setting(containerEl)
         .setName(t('settings.compiler.package.importLocal'))
         .setDesc(t('settings.compiler.package.importLocalDesc'))
@@ -33,7 +33,7 @@ export class PackagesList {
 
     // キャッシュ一覧
     const settings = new Setting(containerEl).setName(t('settings.compiler.package.cachedPackages'));
-    if (Platform.isDesktopApp) {
+    if (Platform.isDesktopApp && !Platform.isMobile) {
       settings.addButton((button) => {
         button.setTooltip(t('settings.compiler.package.tooltips.openFolder'));
         button.setIcon('folder');

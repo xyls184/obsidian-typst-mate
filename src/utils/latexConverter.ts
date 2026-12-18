@@ -3,7 +3,31 @@
  */
 
 import SYMBOLS_BY_NAME from '../data/symbols.json';
-import { findClosingDelimiter, scanTypstOpaqueSpans, type TypstOpaqueScan } from './typstScanner';
+import {
+  countPrecedingBackslashes,
+  findClosingDelimiter,
+  scanTypstOpaqueSpans,
+  type TypstOpaqueScan,
+} from './typstScanner';
+
+const LATEX_COMMAND_RE = /\\(?!u\{[0-9a-fA-F]+\})[a-zA-Z]+/g;
+const LATEX_LINE_BREAK_RE = /\\\\(?!\\)/g;
+const AMBIGUOUS_LATEX_ESCAPE_RE = /\\([,;!{}])/g;
+
+function hasUnescapedHash(text: string): boolean {
+  for (let i = text.indexOf('#'); i !== -1; i = text.indexOf('#', i + 1)) {
+    if (countPrecedingBackslashes(text, i) % 2 === 0) return true;
+  }
+  return false;
+}
+
+function hasUnescapedRegexMatch(text: string, regex: RegExp): boolean {
+  regex.lastIndex = 0;
+  for (let match = regex.exec(text); match !== null; match = regex.exec(text)) {
+    if (countPrecedingBackslashes(text, match.index) % 2 === 0) return true;
+  }
+  return false;
+}
 
 /** Typst math identifiers which must never be split into LaTeX italic letters. */
 const TYPST_MATH_NAMES = new Set<string>([
@@ -44,7 +68,7 @@ function isTypstCustomCall(code: string, openParenIdx: number): boolean {
 /** Returns true when `stripped` / `scan` already shows unmistakable Typst syntax. */
 function hasTypstMarkers(stripped: string, scan: TypstOpaqueScan): boolean {
   if (scan.hasString || scan.hasComment || scan.hasRaw) return true;
-  if (/(?<!\\)#/.test(stripped)) return true;
+  if (hasUnescapedHash(stripped)) return true;
   if (/[\^_]\(/.test(stripped)) return true;
   if (/\b[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*\b/.test(stripped)) return true;
   if (TYPST_CONSTRUCT_CALL_RE.test(stripped)) return true;
@@ -73,7 +97,7 @@ function hasLatexMathWord(code: string): boolean {
   // Typst markers: code interpolation, text strings, comments, raw code.
   if (scan.hasString || scan.hasComment || scan.hasRaw) return false;
   const { stripped } = scan;
-  if (/(?<!\\)#/.test(stripped)) return false;
+  if (hasUnescapedHash(stripped)) return false;
 
   for (const match of stripped.matchAll(/[A-Za-z][A-Za-z0-9]*/g)) {
     const word = match[0];
@@ -122,20 +146,20 @@ export function isLikelyLatex(code: string): boolean {
   const { stripped } = scan;
 
   // Unambiguous LaTeX macro commands (covers \frac, \alpha, \begin{...}, etc., excluding Typst \u{...}).
-  if (/(?<!\\)(?:\\\\)*\\(?!u\{[0-9a-fA-F]+\})[a-zA-Z]+/.test(stripped)) return true;
+  if (hasUnescapedRegexMatch(stripped, LATEX_COMMAND_RE)) return true;
 
   // LaTeX exponent / subscript groups with braces: ^{...} or _{...}
   if (/[\^_]\{[^}]*\}/.test(stripped)) return true;
 
   // LaTeX double-backslash line break `\\` (Typst uses single `\` + whitespace).
-  if (/(?<!\\)\\\\(?!\\)/.test(stripped)) return true;
+  if (hasUnescapedRegexMatch(stripped, LATEX_LINE_BREAK_RE)) return true;
 
   // LaTeX display/inline delimiters inside string
   if (/\\\[[\s\S]*?\\\]/.test(stripped) || /\\\([\s\S]*?\\\)/.test(stripped)) return true;
 
   // Ambiguous escapes (\, \; \! \{ \}) can also appear inside Typst constructs
   // (e.g. `cases(1\, & x >= 0)`), so only treat them as LaTeX without Typst markers.
-  if (!hasTypstMarkers(stripped, scan) && /(?<!\\)\\([,;!{}])/.test(stripped)) return true;
+  if (!hasTypstMarkers(stripped, scan) && hasUnescapedRegexMatch(stripped, AMBIGUOUS_LATEX_ESCAPE_RE)) return true;
 
   return false;
 }
@@ -225,7 +249,7 @@ interface LatexToken {
 // 7. LaTeX inline math: \(...\)
 // 8. Markdown inline math: $...$
 const LATEX_TOKEN_REGEX =
-  /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|<!--[\s\S]*?-->|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\begin\{(?<env>equation|align|gather|alignat|multline|displaymath|eqnarray)\*?\}[\s\S]+?\\end\{\k<env>\*?\}|\\\([\s\S]+?\\\)|\$(?!\s|\$)[^\n$]+?(?<!\s)\$(?!\d))/g;
+  /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|<!--[\s\S]*?-->|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\begin\{(?<env>equation|align|gather|alignat|multline|displaymath|eqnarray)\*?\}[\s\S]+?\\end\{\k<env>\*?\}|\\\([\s\S]+?\\\)|\$(?!\s|\$)(?:[^\n$\s]|[^\n$]*?[^\n$\s])\$(?!\d))/g;
 
 function scanLatexTokens(text: string): LatexToken[] {
   const tokens: LatexToken[] = [];

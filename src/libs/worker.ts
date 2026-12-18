@@ -12,8 +12,6 @@ import { convertLatexMath } from '../utils/typstMathNormalize';
 let main: Main;
 
 const map = new Map<string, Uint8Array | undefined>();
-const xhr = new XMLHttpRequest();
-xhr.overrideMimeType('text/plain; charset=x-user-defined');
 
 export default class $ {
   module!: InitOutput;
@@ -22,10 +20,13 @@ export default class $ {
   fs?: typeof fsModule;
   path?: typeof pathModule;
   baseDirPath: string;
+  private isDesktopApp: boolean;
+  private xhr?: XMLHttpRequest;
 
   constructor(localPackagesDirPaths: string[], baseDirPath: string, isDesktopApp: boolean) {
     this.localPackagesDirPaths = localPackagesDirPaths;
     this.baseDirPath = baseDirPath;
+    this.isDesktopApp = isDesktopApp;
     if (isDesktopApp) {
       // biome-ignore lint/security/noGlobalEval: to use require in worker
       // biome-ignore lint/complexity/noCommaOperator: to use require in worker with safely
@@ -35,12 +36,29 @@ export default class $ {
     }
   }
 
-  async init(wasm: ArrayBuffer, fontsize: number, offset: number): Promise<void> {
+  async init(wasm: ArrayBuffer | string, fontsize: number, offset: number): Promise<void> {
     if (this.typst) this.typst.free();
-    this.module = await init({
-      module_or_path: await WebAssembly.compile(wasm),
-    });
+    if (typeof wasm === 'string') {
+      const res = await fetch(wasm);
+      if (!res.ok) throw new Error(`Failed to fetch wasm: ${res.status}`);
+      const canStream =
+        typeof WebAssembly.instantiateStreaming === 'function' &&
+        (res.headers.get('Content-Type')?.includes('application/wasm') ?? false);
+      this.module = await init({
+        module_or_path: canStream ? res : await res.arrayBuffer(),
+      });
+    } else {
+      this.module = await init({
+        module_or_path: wasm,
+      });
+    }
     this.typst = new Typst(this.baseDirPath, this.fetch.bind(this), fontsize, offset);
+  }
+
+  dispose(): void {
+    this.typst?.free();
+    (this.typst as unknown as undefined) = undefined;
+    map.clear();
   }
 
   setOffset(offset: number): void {
@@ -165,13 +183,22 @@ export default class $ {
           } catch {}
         }
 
+        if (!this.isDesktopApp) {
+          throw 22; // PackageError::NotFound (resolved asynchronously by TypstManager on mobile)
+        }
+
         if (vpath === 'typst.toml') main.notice(`Downloading ${name}...`, 500);
 
+        if (!this.xhr) {
+          this.xhr = new XMLHttpRequest();
+          this.xhr.overrideMimeType('text/plain; charset=x-user-defined');
+        }
+        const xhr = this.xhr;
         xhr.open('GET', `https://packages.typst.org/preview/${name}-${version}.tar.gz`, false);
         xhr.send(null);
         if (xhr.status === 0) throw 21; // PackageError::NetworkFailed
         if (xhr.status === 404) throw 22; // PackageError::NotFound
-        if (!xhr.responseText === null) throw 20; // PackageError::MalformedArchive
+        if (xhr.responseText == null) throw 20; // PackageError::MalformedArchive
 
         try {
           const text = xhr.responseText;
@@ -225,7 +252,10 @@ export default class $ {
   }
 }
 
-expose($, self as any);
+const WorkerGlobal = (globalThis as { WorkerGlobalScope?: new (...args: unknown[]) => unknown }).WorkerGlobalScope;
+if (typeof WorkerGlobal === 'function' && typeof self !== 'undefined' && self instanceof WorkerGlobal) {
+  expose($, self as any);
+}
 
 type Args = {
   fonts?: ArrayBuffer[];
