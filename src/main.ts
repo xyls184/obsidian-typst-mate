@@ -100,6 +100,13 @@ export default class ObsidianTypstMate extends Plugin {
     // アイコンを追加
     addIcon('typst-fill', TYPST_SVG_FILL);
     addIcon('typst-stroke', TYPST_SVG_STROKE);
+    // Register views before any async work so Obsidian hydrates saved leaves
+    // during workspace restore instead of leaving them unhydrated.
+    this.registerView(TypstToolsView.viewtype, (leaf) => new TypstToolsView(leaf, this));
+    if (!Platform.isMobile) {
+      this.registerView(TypstTextView.viewtype, (leaf) => new TypstTextView(leaf, this));
+      this.registerView(TypstPreviewView.viewtype, (leaf) => new TypstPreviewView(leaf, this));
+    }
     // マニフェストの読み込みと Wasm のパスを設定
     let version = this.manifest?.version;
     if (!version) {
@@ -128,12 +135,6 @@ export default class ObsidianTypstMate extends Plugin {
     // EditorHelper を設定する
     this.editorHelper = new EditorHelper(this);
 
-    this.registerView(TypstToolsView.viewtype, (leaf) => new TypstToolsView(leaf, this));
-    if (!Platform.isMobile) {
-      this.registerView(TypstTextView.viewtype, (leaf) => new TypstTextView(leaf, this));
-      this.registerView(TypstPreviewView.viewtype, (leaf) => new TypstPreviewView(leaf, this));
-    }
-
     // ? Obsidian の起動時間を短縮するため onLayoutReady を使用
     this.app.workspace.onLayoutReady(() => {
       if (!Platform.isMobile) {
@@ -148,10 +149,11 @@ export default class ObsidianTypstMate extends Plugin {
         // View を登録
         this.registerExtensions(['typ'], TypstTextView.viewtype);
       }
-      if (
-        this.settings.openTypstToolsOnStartup &&
-        this.app.workspace.getLeavesOfType(TypstToolsView.viewtype).length === 0
-      ) {
+      const existingToolsLeaves = this.getTypstToolsLeaves();
+      for (const duplicate of existingToolsLeaves.slice(1)) {
+        duplicate.detach();
+      }
+      if (this.settings.openTypstToolsOnStartup && existingToolsLeaves.length === 0) {
         if (Platform.isMobile) {
           const leaf = this.app.workspace.getLeftLeaf(false);
           void leaf?.setViewState({ type: TypstToolsView.viewtype, active: false });
@@ -291,16 +293,30 @@ export default class ObsidianTypstMate extends Plugin {
     new Notice(t('notices.wasmDownloaded'));
   }
 
+  private getTypstToolsLeaves(): WorkspaceLeaf[] {
+    const leaves: WorkspaceLeaf[] = [];
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (leaf.view.getViewType() === TypstToolsView.viewtype || leaf.getViewState().type === TypstToolsView.viewtype) {
+        leaves.push(leaf);
+      }
+    });
+    return leaves;
+  }
+
   async activateLeaf(active = false, content?: string) {
-    let leaf: WorkspaceLeaf | null | undefined;
-    [leaf] = this.app.workspace.getLeavesOfType(TypstToolsView.viewtype);
+    const existingLeaves = this.getTypstToolsLeaves();
+    for (const duplicate of existingLeaves.slice(1)) {
+      duplicate.detach();
+    }
+
+    let leaf: WorkspaceLeaf | null | undefined = existingLeaves[0];
     if (!leaf) {
       leaf = this.app.workspace.getLeftLeaf(false);
       if (leaf) this.app.workspace.revealLeaf(leaf);
     }
 
     await leaf?.setViewState({ type: TypstToolsView.viewtype, active });
-    if (content) (leaf?.view as TypstToolsView).openContent(content);
+    if (content && leaf?.view instanceof TypstToolsView) leaf.view.openContent(content);
   }
 
   private connectOtherPlugins() {
