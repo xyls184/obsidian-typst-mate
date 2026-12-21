@@ -38,6 +38,12 @@
    - **自动粘贴转换 & 一键转换**：支持粘贴时自动转换（可开关），以及侧栏按钮/命令针对选区、当前公式或全笔记进行原地局部替换（保持光标与滚动条位置，支持 `\[...\]`、`\(...\)`、环境块与表格）。
    - **输出规范化与幂等保护**：内置 `tylax` 升级至 0.3.7，自动将直立文本转为引号字符串、`\boxed` 转为 `boxed(...)`、合并拆散的多位数/小数、剥离环境外层 `$` / `#math.equation(...)[$ ... $]` 包装；识别时准确跳过 Typst 字符串、注释、`\ ` 换行与转义标点，避免已转换或手动编辑的 Typst 公式被重复拆分。
 
+7. **移动端（手机版）支持（iOS / Android）**
+   - **公式渲染**：支持在手机端将行内公式、宽松 `$ ... $`、块级公式及 `typst` 代码块渲染为 Typst，宽公式/代码块支持横向滚动。
+   - **LaTeX ↔ Typst 转换**：支持侧栏转换器面板（精简为仅保留双向转换与实时预览）、侧栏转换按钮、`tex2typ` / `tools-open` 命令以及可选的粘贴自动转换。
+   - **兼容性与性能优化**：主线程通过本地资源 URL 流式加载 WASM 并改为按 5 MB 顺序分块下载；通过 `requestUrl()` 异步下载并缓存 `@preview` 包（含传递依赖）；移除正则 lookbehind 与 `Promise.withResolvers` 以兼容旧版 iOS / WebView；跳过桌面端重型编辑辅助扩展与视图。
+   - **中文字体提示**：手机端无法读取系统字体，如需在公式内显示中文，请将 `.ttf` / `.otf` 中文字体文件手动放入 `<vault>/.obsidian/plugins/typst-mate/fonts/` 目录。
+
 ## 构建与部署
 
 ```sh
@@ -89,6 +95,12 @@ This is a personally maintained fork of [azyarashi/obsidian-typst-mate](https://
 6. **LaTeX-to-Typst Formula Conversion**
    - **Auto-convert on paste & one-click conversion**: Supports toggleable auto-conversion on paste, plus sidebar button/commands to convert the selection, current formula, or entire note via in-place partial replacement (preserving cursor and scroll positions; supports `\[...\]`, `\(...\)`, environments, and tables).
    - **Output normalization & idempotency protection**: Upgraded built-in `tylax` to 0.3.7; automatically converts upright text to quoted strings, `\boxed` to `boxed(...)`, merges split multi-digit numbers/decimals, and strips outer `$` / `#math.equation(...)[$ ... $]` wrappers around environments. Accurately skips Typst strings, comments, `\ ` line breaks, and escaped punctuation during detection so already-converted or manually edited Typst formulas are not split again.
+
+7. **Obsidian Mobile Support (iOS / Android)**
+   - **Typst formula rendering**: Renders inline math, relaxed `$ ... $`, display math, and `typst` codeblocks on mobile, with horizontal scrolling for wide equations and codeblocks.
+   - **LaTeX ↔ Typst conversion on mobile**: Includes the streamlined sidebar converter panel, ribbon convert button, `tex2typ` / `tools-open` commands, and toggleable auto-convert on paste.
+   - **Compatibility & performance optimizations**: Streams WASM via local resource URL on the main thread with sequential 5 MB chunked downloads; asynchronously downloads and caches `@preview` packages (including transitive dependencies) via `requestUrl()`; removes regex lookbehinds and `Promise.withResolvers` for older iOS/WebView compatibility; and skips heavy desktop-only editor extensions and views.
+   - **CJK font note**: Mobile apps cannot read system font directories. If you need Chinese text inside formulas on mobile, place a `.ttf` / `.otf` CJK font file into `<vault>/.obsidian/plugins/typst-mate/fonts/`.
 
 ### Build & Deploy
 
